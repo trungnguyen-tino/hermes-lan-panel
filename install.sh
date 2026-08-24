@@ -548,6 +548,16 @@ if [[ "$MODE" == "vps" ]]; then
     log "          Caddy sẽ không xin được chứng chỉ cho tới khi sửa A record."
   fi
 
+  # Caddy có thể đang bị systemd override trỏ sang Caddyfile khác (vd do bộ cài
+  # khác để lại). Nếu vậy thì file ta ghi ở /etc/caddy/Caddyfile sẽ bị bỏ qua
+  # trong im lặng — dời override ra để chỉ còn một nguồn cấu hình duy nhất.
+  CADDY_OVERRIDE="/etc/systemd/system/caddy.service.d/override.conf"
+  if [[ -f "$CADDY_OVERRIDE" ]] && ! grep -q "/etc/caddy/Caddyfile" "$CADDY_OVERRIDE"; then
+    mv "$CADDY_OVERRIDE" "${CADDY_OVERRIDE}.bak-$(date +%s)"
+    systemctl daemon-reload
+    log "Đã dời override Caddy cũ (nó trỏ sang Caddyfile khác) — giữ bản sao .bak"
+  fi
+
   mkdir -p /var/log/caddy
   cat > /etc/caddy/Caddyfile <<CADDYEOF
 {
