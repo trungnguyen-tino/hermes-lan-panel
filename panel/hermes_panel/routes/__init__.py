@@ -1,6 +1,7 @@
 """Router registry — imported by the app factory."""
 
 from hermes_panel.routes.channels import router as channels_router
+from hermes_panel.routes.chat import router as chat_router
 from hermes_panel.routes.codex import router as codex_router
 from hermes_panel.routes.cron import router as cron_router
 from hermes_panel.routes.model import router as model_router
@@ -15,6 +16,7 @@ all_routers = [
     system_router,
     codex_router,
     channels_router,
+    chat_router,
     cron_router,
     zalo_router,
     zalo_config_router,

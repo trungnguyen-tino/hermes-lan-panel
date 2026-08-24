@@ -10,6 +10,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from hermes_panel import __version__
+from hermes_panel.config import get_settings
 from hermes_panel.models import ApiResponse
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -51,6 +52,33 @@ def create_app() -> FastAPI:
             status_code=500,
             content=ApiResponse(ok=False, error="Lỗi nội bộ của panel").model_dump(),
         )
+
+    @app.middleware("http")
+    async def chat_cors(request: Request, call_next):
+        """CORS chỉ cho /api/chat, và chỉ với origin đã khai báo.
+
+        Cố ý KHÔNG dùng CORSMiddleware toàn app: như vậy trang web bên ngoài sẽ
+        gọi được cả endpoint quản trị. Cũng không gửi
+        Access-Control-Allow-Credentials — widget xác thực bằng khoá riêng, nên
+        trình duyệt không cần (và không nên) kèm cookie phiên của panel.
+        """
+        origin = request.headers.get("origin", "")
+        allowed = origin and origin in get_settings().widget_origins
+        is_chat = request.url.path == "/api/chat"
+
+        if is_chat and request.method == "OPTIONS":
+            response = Response(status_code=204 if allowed else 403)
+        else:
+            response = await call_next(request)
+
+        if is_chat and allowed:
+            response.headers["Access-Control-Allow-Origin"] = origin
+            response.headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type"
+            response.headers["Access-Control-Allow-Methods"] = "POST, OPTIONS"
+            response.headers["Access-Control-Max-Age"] = "600"
+            # Cache theo Origin, tránh proxy trả nhầm header của site khác.
+            response.headers["Vary"] = "Origin"
+        return response
 
     @app.get("/health", include_in_schema=False)
     async def health() -> dict:

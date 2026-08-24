@@ -33,6 +33,11 @@ class Settings:
     password_hash: str
     session_secret: str
     api_key: str = ""
+    widget_admin_key: str = ""
+    widget_public_key: str = ""
+    widget_admin_toolsets: str = ""
+    widget_guest_toolsets: str = "rag"
+    widget_origins: tuple[str, ...] = ()
     session_ttl: int = 7 * 86400
 
     @property
@@ -76,6 +81,13 @@ def build_settings(env_file: str | None = None) -> Settings:
         password_hash=_value(env, "HERMES_PANEL_PASSWORD_HASH"),
         session_secret=_value(env, "HERMES_PANEL_SESSION_SECRET"),
         api_key=_value(env, "HERMES_PANEL_API_KEY"),
+        widget_admin_key=_value(env, "HERMES_WIDGET_ADMIN_KEY"),
+        widget_public_key=_value(env, "HERMES_WIDGET_PUBLIC_KEY"),
+        widget_admin_toolsets=_value(env, "HERMES_WIDGET_ADMIN_TOOLSETS"),
+        widget_guest_toolsets=_value(env, "HERMES_WIDGET_GUEST_TOOLSETS", "rag"),
+        widget_origins=tuple(
+            o.strip() for o in _value(env, "HERMES_WIDGET_ORIGINS").split(",") if o.strip()
+        ),
     )
 
 

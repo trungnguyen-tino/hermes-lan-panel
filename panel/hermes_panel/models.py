@@ -58,3 +58,7 @@ class CliRequest(BaseModel):
 class ChannelRequest(BaseModel):
     token: str = Field(default="", max_length=512)
     extras: dict[str, str] = Field(default_factory=dict)
+
+
+class ChatRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=20000)

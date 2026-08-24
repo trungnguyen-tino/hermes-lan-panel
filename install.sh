@@ -18,6 +18,7 @@
 #   --mode <lan|vps>       Chế độ cài (mặc định lan)
 #   --domain <tên miền>    Bắt buộc khi --mode vps; A record phải trỏ về VPS này
 #   --chat-tls-port <9443> Cổng HTTPS của chat UI ở chế độ vps
+#   --widget-origin <url>  Site được phép gọi API chat (phẩy ngăn cách)
 #   --panel-port <8088>    Cổng GUI panel (Nginx Proxy Manager trỏ vào đây)
 #   --admin-user <admin>   Tài khoản đăng nhập panel
 #   --admin-pass <...>     Mật khẩu panel (tự sinh nếu bỏ trống)
@@ -60,6 +61,7 @@ ALLOW_LAN=""
 MODE="lan"            # lan = sau Nginx Proxy Manager | vps = VPS riêng, Caddy tự lo TLS
 DOMAIN=""             # bắt buộc khi --mode vps
 CHAT_TLS_PORT=9443    # cổng HTTPS cho chat UI ở chế độ vps (panel giữ 443)
+WIDGET_ORIGINS=""     # site được phép nhúng widget chat, vd https://vina.nz
 
 while [[ $# -gt 0 ]]; do
   case $1 in
@@ -76,6 +78,7 @@ while [[ $# -gt 0 ]]; do
     --mode)       MODE="$2"; shift 2 ;;
     --domain)     DOMAIN="$2"; shift 2 ;;
     --chat-tls-port) CHAT_TLS_PORT="$2"; shift 2 ;;
+    --widget-origin) WIDGET_ORIGINS="$2"; shift 2 ;;
     -h|--help)    sed -n '3,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Bỏ qua tham số lạ: $1" >&2; shift ;;
   esac
@@ -299,6 +302,8 @@ EXISTING_HASH=$(read_env_value HERMES_PANEL_PASSWORD_HASH)
 EXISTING_SECRET=$(read_env_value HERMES_PANEL_SESSION_SECRET)
 EXISTING_GATEWAY_TOKEN=$(read_env_value HERMES_GATEWAY_TOKEN)
 EXISTING_API_KEY=$(read_env_value HERMES_PANEL_API_KEY)
+EXISTING_WIDGET_ADMIN=$(read_env_value HERMES_WIDGET_ADMIN_KEY)
+EXISTING_WIDGET_PUBLIC=$(read_env_value HERMES_WIDGET_PUBLIC_KEY)
 
 PASSWORD_PLAIN=""
 if [[ -n "$ADMIN_PASS" ]]; then
@@ -317,6 +322,10 @@ GATEWAY_TOKEN="${EXISTING_GATEWAY_TOKEN:-$(openssl rand -hex 32)}"
 # Khoá gọi API không cần đăng nhập (script, widget, n8n). Giữ nguyên qua các lần
 # cài lại để client cũ không gãy.
 PANEL_API_KEY="${EXISTING_API_KEY:-$(openssl rand -hex 32)}"
+# Hai khoá RIÊNG cho widget chat. Khoá khách nằm lộ trong JS của trang web nên
+# phải tách khỏi khoá quản trị: lộ nó chỉ mất quyền chat, không mất quyền máy.
+WIDGET_ADMIN_KEY="${EXISTING_WIDGET_ADMIN:-$(openssl rand -hex 32)}"
+WIDGET_PUBLIC_KEY="${EXISTING_WIDGET_PUBLIC:-$(openssl rand -hex 32)}"
 CHAT_URL="${CHAT_URL_ARG:-$(read_env_value HERMES_CHAT_URL)}"
 if [[ -z "$CHAT_URL" ]]; then
   if [[ "$MODE" == "vps" ]]; then
@@ -347,6 +356,17 @@ HERMES_PANEL_PASSWORD_HASH=${PASSWORD_HASH}
 HERMES_PANEL_SESSION_SECRET=${SESSION_SECRET}
 HERMES_GATEWAY_TOKEN=${GATEWAY_TOKEN}
 HERMES_PANEL_API_KEY=${PANEL_API_KEY}
+# --- Widget chat (nhúng ở site ngoài) ---
+# Để trống HERMES_WIDGET_ORIGINS là KHÔNG site nào gọi được — điền tường minh,
+# vd: https://vina.nz,https://www.vina.nz
+HERMES_WIDGET_ORIGINS=${WIDGET_ORIGINS}
+HERMES_WIDGET_ADMIN_KEY=${WIDGET_ADMIN_KEY}
+HERMES_WIDGET_PUBLIC_KEY=${WIDGET_PUBLIC_KEY}
+# Tầng khách BẮT BUỘC có toolset tường minh. Để trống KHÔNG phải là "cấm tool"
+# mà là "dùng toàn bộ tool đã cấu hình" — xem chat_service.py.
+HERMES_WIDGET_GUEST_TOOLSETS=rag
+# Trống = tầng admin dùng đúng bộ tool đã cấu hình sẵn.
+HERMES_WIDGET_ADMIN_TOOLSETS=
 
 # --- API key nhà cung cấp (panel tự ghi khi bạn lưu từ GUI) ---
 # OPENAI_API_KEY=
@@ -391,6 +411,12 @@ else
   set_env_line HERMES_PANEL_SESSION_SECRET "${SESSION_SECRET}"
   set_env_line HERMES_GATEWAY_TOKEN "${GATEWAY_TOKEN}"
   set_env_line HERMES_PANEL_API_KEY "${PANEL_API_KEY}"
+  set_env_line HERMES_WIDGET_ADMIN_KEY "${WIDGET_ADMIN_KEY}"
+  set_env_line HERMES_WIDGET_PUBLIC_KEY "${WIDGET_PUBLIC_KEY}"
+  grep -q '^HERMES_WIDGET_ORIGINS=' "${INSTALL_DIR}/.env" \
+    || echo "HERMES_WIDGET_ORIGINS=${WIDGET_ORIGINS}" >> "${INSTALL_DIR}/.env"
+  grep -q '^HERMES_WIDGET_GUEST_TOOLSETS=' "${INSTALL_DIR}/.env" \
+    || echo "HERMES_WIDGET_GUEST_TOOLSETS=rag" >> "${INSTALL_DIR}/.env"
   grep -q '^ZALO_PERSONAL_OWNER_UID=' "${INSTALL_DIR}/.env" || cat >> "${INSTALL_DIR}/.env" <<'ZEOF'
 
 # --- Plugin Zalo (bổ sung bởi installer) ---

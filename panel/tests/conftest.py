@@ -10,6 +10,9 @@ from hermes_panel.main import create_app
 
 PASSWORD = "matkhau-test"
 API_KEY = "k" * 64
+WIDGET_ADMIN_KEY = "a" * 64
+WIDGET_PUBLIC_KEY = "p" * 64
+WIDGET_ORIGIN = "https://vina.nz"
 # Cổng sidecar cố tình không dùng để test "sidecar không chạy" luôn tất định.
 UNUSED_SIDECAR_PORT = 39999
 
@@ -40,11 +43,17 @@ def settings(tmp_path) -> Settings:
         password_hash=hash_password(PASSWORD),
         session_secret="s" * 32,
         api_key=API_KEY,
+        widget_admin_key=WIDGET_ADMIN_KEY,
+        widget_public_key=WIDGET_PUBLIC_KEY,
+        widget_origins=(WIDGET_ORIGIN,),
     )
 
 
 @pytest.fixture
-def client(settings):
+def client(settings, monkeypatch):
+    # Middleware CORS đọc settings toàn cục (không qua dependency), nên phải vá
+    # riêng — nếu không nó sẽ đọc /opt/hermes/.env của máy thật.
+    monkeypatch.setattr("hermes_panel.main.get_settings", lambda: settings)
     app = create_app()
     app.dependency_overrides[get_settings_dep] = lambda: settings
     get_rate_limiter.cache_clear()
