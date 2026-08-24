@@ -53,3 +53,8 @@ class CronJobRequest(BaseModel):
 class CliRequest(BaseModel):
     subcommand: str = Field(min_length=1, max_length=32)
     args: list[str] = Field(default_factory=list, max_length=32)
+
+
+class ChannelRequest(BaseModel):
+    token: str = Field(default="", max_length=512)
+    extras: dict[str, str] = Field(default_factory=dict)

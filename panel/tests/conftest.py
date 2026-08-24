@@ -67,6 +67,6 @@ def no_restart(monkeypatch):
     async def fake_restart(service, allowed):
         calls.append(service)
 
-    for module in ("model", "codex", "zalo_config"):
+    for module in ("model", "codex", "zalo_config", "channels"):
         monkeypatch.setattr(f"hermes_panel.routes.{module}.restart", fake_restart)
     return calls
