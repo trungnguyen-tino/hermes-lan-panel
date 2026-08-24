@@ -1,15 +1,23 @@
 #!/bin/bash
 # =============================================================================
-# hermes-lan-panel — cài Hermes Agent + GUI quản lý cho VPS trong mạng LAN
+# hermes-lan-panel — cài Hermes Agent + GUI quản lý, cho LAN hoặc VPS riêng
 #
-# Dùng cho VPS/VM nội bộ (vd 192.168.x.x) truy cập qua Nginx Proxy Manager:
-# KHÔNG cài Caddy, KHÔNG xin Let's Encrypt, KHÔNG cần domain công khai.
+# Hai chế độ:
+#   --mode lan  (mặc định)  VPS/VM nội bộ sau Nginx Proxy Manager.
+#                           KHÔNG Caddy, KHÔNG Let's Encrypt, KHÔNG cần domain.
+#   --mode vps              VPS riêng có domain. Tự cài Caddy + xin Let's Encrypt,
+#                           panel ở https://<domain>, chat UI ở https://<domain>:9443.
+#                           Panel và chat UI đều chỉ nghe 127.0.0.1, ra ngoài qua Caddy.
 #
 # Cách chạy:
 #   curl -fsSL https://raw.githubusercontent.com/trungnguyen-tino/hermes-lan-panel/main/install.sh | bash
 #   bash install.sh --admin-pass 'MatKhau123' --panel-port 8088
+#   bash install.sh --mode vps --domain agent.cty.vn --admin-pass 'MatKhau123'
 #
 # Cờ:
+#   --mode <lan|vps>       Chế độ cài (mặc định lan)
+#   --domain <tên miền>    Bắt buộc khi --mode vps; A record phải trỏ về VPS này
+#   --chat-tls-port <9443> Cổng HTTPS của chat UI ở chế độ vps
 #   --panel-port <8088>    Cổng GUI panel (Nginx Proxy Manager trỏ vào đây)
 #   --admin-user <admin>   Tài khoản đăng nhập panel
 #   --admin-pass <...>     Mật khẩu panel (tự sinh nếu bỏ trống)
@@ -49,6 +57,9 @@ PANEL_REPO="https://github.com/trungnguyen-tino/hermes-lan-panel.git"
 SKIP_HERMES=false
 WITH_ZALO=true
 ALLOW_LAN=""
+MODE="lan"            # lan = sau Nginx Proxy Manager | vps = VPS riêng, Caddy tự lo TLS
+DOMAIN=""             # bắt buộc khi --mode vps
+CHAT_TLS_PORT=9443    # cổng HTTPS cho chat UI ở chế độ vps (panel giữ 443)
 
 while [[ $# -gt 0 ]]; do
   case $1 in
@@ -62,6 +73,9 @@ while [[ $# -gt 0 ]]; do
     --skip-hermes) SKIP_HERMES=true; shift ;;
     --skip-zalo)  WITH_ZALO=false; shift ;;
     --allow-lan)  ALLOW_LAN="$2"; shift 2 ;;
+    --mode)       MODE="$2"; shift 2 ;;
+    --domain)     DOMAIN="$2"; shift 2 ;;
+    --chat-tls-port) CHAT_TLS_PORT="$2"; shift 2 ;;
     -h|--help)    sed -n '3,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Bỏ qua tham số lạ: $1" >&2; shift ;;
   esac
@@ -74,6 +88,17 @@ die()  { log "LỖI: $*"; exit 1; }
 step() { log ""; log "==== $* ===="; }
 
 log "=== hermes-lan-panel ${APP_VERSION} bắt đầu cài ==="
+
+# ---- 0. Kiểm tra chế độ cài -----------------------------------------------
+case "$MODE" in
+  lan) ;;
+  vps)
+    [[ -n "$DOMAIN" ]] || die "Chế độ vps cần --domain <tên miền đã trỏ A record về VPS này>."
+    # Caddy xin cert bằng HTTP-01: domain phải trỏ đúng máy này, nếu không sẽ
+    # thất bại và rơi về self-signed. Cảnh báo sớm còn hơn để người dùng tự mò.
+    ;;
+  *) die "--mode chỉ nhận 'lan' hoặc 'vps' (đang nhận: '$MODE')." ;;
+esac
 
 # ---- 1. Kiểm tra môi trường ----------------------------------------------
 step "1. Kiểm tra hệ điều hành"
@@ -135,8 +160,17 @@ log "uv: $(uv --version)"
 # ---- 4. Node.js 22 (sidecar Zalo + build web dashboard) -------------------
 step "4. Cài Node.js 22"
 if ! command -v node &>/dev/null || [[ "$(node -v 2>/dev/null)" != v22* ]]; then
-  curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
-  apt_retry apt-get -qqy install nodejs
+  # Ubuntu 26.04 đã có sẵn nodejs 22 trong repo gốc, còn NodeSource chưa có bản
+  # cho codename "resolute" (404). Ưu tiên gói của bản phân phối khi đã là v22.
+  if apt-cache policy nodejs 2>/dev/null | grep -q "Candidate: 22\."; then
+    apt_retry apt-get -qqy install nodejs
+    # Gói nodejs của Debian không kèm npm, còn gói npm kéo theo ~370 gói node-*
+    # (+1.2GB). corepack đi sẵn với node 22 và tải npm khi cần.
+    corepack enable npm || die "corepack enable npm thất bại."
+  else
+    curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
+    apt_retry apt-get -qqy install nodejs
+  fi
 fi
 log "Node: $(node -v) · npm: $(npm -v)"
 
@@ -280,7 +314,13 @@ fi
 SESSION_SECRET="${EXISTING_SECRET:-$(openssl rand -hex 32)}"
 GATEWAY_TOKEN="${EXISTING_GATEWAY_TOKEN:-$(openssl rand -hex 32)}"
 CHAT_URL="${CHAT_URL_ARG:-$(read_env_value HERMES_CHAT_URL)}"
-[[ -n "$CHAT_URL" ]] || CHAT_URL="http://${LAN_IP}:${DASHBOARD_PORT}"
+if [[ -z "$CHAT_URL" ]]; then
+  if [[ "$MODE" == "vps" ]]; then
+    CHAT_URL="https://${DOMAIN}:${CHAT_TLS_PORT}"
+  else
+    CHAT_URL="http://${LAN_IP}:${DASHBOARD_PORT}"
+  fi
+fi
 
 if [[ ! -f "${INSTALL_DIR}/.env" ]]; then
   cat > "${INSTALL_DIR}/.env" <<EOF
@@ -353,7 +393,9 @@ fi
 # Nên muốn mở chat UI ra LAN thì phải đặt dashboard.basic_auth trong config.yaml.
 # Dùng chung tài khoản/mật khẩu với panel để người dùng chỉ phải nhớ một bộ.
 CHAT_AUTH_OK=false
-if [[ "$CHAT_LOCAL" != "true" && "$SKIP_HERMES" != "true" ]]; then
+if [[ "$CHAT_LOCAL" != "true" ]] && \
+   { [[ "$SKIP_HERMES" != "true" ]] || \
+     [[ "$MODE" == "vps" && -x "${HERMES_SRC_DIR}/.venv/bin/python" ]]; }; then
   step "8b. Đặt mật khẩu cho chat UI"
   if grep -q "basic_auth" "${HERMES_HOME}/config.yaml" 2>/dev/null && [[ -z "$PASSWORD_PLAIN" ]]; then
     CHAT_AUTH_OK=true
@@ -390,9 +432,16 @@ fi
 # ---- 9. systemd -----------------------------------------------------------
 step "9. Viết unit systemd"
 
+# Chế độ vps: cả panel lẫn chat UI đều nấp sau Caddy, không tự phơi ra ngoài.
+if [[ "$MODE" == "vps" ]]; then
+  PANEL_BIND="127.0.0.1"
+else
+  PANEL_BIND="0.0.0.0"
+fi
+
 # Chỉ bind ra LAN khi chat UI thực sự có mật khẩu — nếu không Hermes sẽ khởi
 # động lại vô hạn và service không bao giờ lên.
-if [[ "$CHAT_LOCAL" == "true" || "$CHAT_AUTH_OK" != "true" ]]; then
+if [[ "$MODE" == "vps" || "$CHAT_LOCAL" == "true" || "$CHAT_AUTH_OK" != "true" ]]; then
   DASHBOARD_BIND="127.0.0.1"
 else
   DASHBOARD_BIND="0.0.0.0"
@@ -467,7 +516,7 @@ User=root
 WorkingDirectory=${PANEL_DIR}
 EnvironmentFile=${INSTALL_DIR}/.env
 Environment=PYTHONUNBUFFERED=1
-ExecStart=${PANEL_DIR}/.venv/bin/uvicorn hermes_panel.main:app --host 0.0.0.0 --port ${PANEL_PORT} --workers 1 --proxy-headers
+ExecStart=${PANEL_DIR}/.venv/bin/uvicorn hermes_panel.main:app --host ${PANEL_BIND} --port ${PANEL_PORT} --workers 1 --proxy-headers
 Restart=always
 RestartSec=10
 MemoryMax=512M
@@ -478,10 +527,101 @@ EOF
 
 systemctl daemon-reload
 
+# ---- 9b. Caddy + TLS (chỉ chế độ vps) -------------------------------------
+if [[ "$MODE" == "vps" ]]; then
+  step "9b. Caddy + chứng chỉ TLS cho ${DOMAIN}"
+
+  if ! command -v caddy &>/dev/null; then
+    curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' \
+      | gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+    curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' \
+      > /etc/apt/sources.list.d/caddy-stable.list
+    apt-get -qqy update >>"${LOG_FILE}" 2>&1
+    apt-get -qqy install caddy >>"${LOG_FILE}" 2>&1 || die "Không cài được Caddy."
+  fi
+  log "Caddy: $(caddy version | head -1)"
+
+  # Cảnh báo sớm nếu DNS chưa trỏ đúng — Caddy sẽ không xin được cert HTTP-01.
+  RESOLVED=$(getent hosts "${DOMAIN}" | awk '{print $1}' | head -1)
+  if [[ -n "$RESOLVED" && -n "$LAN_IP" && "$RESOLVED" != "$LAN_IP" ]]; then
+    log "CẢNH BÁO: ${DOMAIN} đang trỏ ${RESOLVED}, không phải máy này (${LAN_IP})."
+    log "          Caddy sẽ không xin được chứng chỉ cho tới khi sửa A record."
+  fi
+
+  mkdir -p /var/log/caddy
+  cat > /etc/caddy/Caddyfile <<CADDYEOF
+{
+    email admin@${DOMAIN}
+    admin off
+}
+
+# Panel quản trị ở gốc domain — panel tự có trang đăng nhập riêng.
+${DOMAIN} {
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        -Server
+    }
+    reverse_proxy 127.0.0.1:${PANEL_PORT}
+    log {
+        output file /var/log/caddy/access.log {
+            roll_size 50mb
+            roll_keep 5
+        }
+    }
+}
+CADDYEOF
+
+  # Chat UI chỉ được phơi ra Internet KHI nó thực sự có mật khẩu của riêng nó.
+  # Caddy không gác gì cho site này, nên thiếu bước đó là mở toang chat UI.
+  if [[ "$CHAT_AUTH_OK" == "true" ]]; then
+    cat >> /etc/caddy/Caddyfile <<CADDYCHATEOF
+
+# Chat UI của Hermes ở cổng riêng, dùng chung chứng chỉ.
+# Không dùng chung cổng 443 với panel vì cả hai đều sở hữu /api/*.
+${DOMAIN}:${CHAT_TLS_PORT} {
+    reverse_proxy 127.0.0.1:${DASHBOARD_PORT} {
+        header_up Host "localhost:${DASHBOARD_PORT}"
+        header_up Origin "http://127.0.0.1:${DASHBOARD_PORT}"
+        flush_interval -1
+        transport http {
+            read_timeout 24h
+        }
+    }
+}
+CADDYCHATEOF
+    log "Chat UI sẽ mở ở https://${DOMAIN}:${CHAT_TLS_PORT} (có mật khẩu riêng)"
+  else
+    log "CẢNH BÁO: chat UI CHƯA có mật khẩu → không phơi ra ${CHAT_TLS_PORT}."
+    log "          Xem tạm bằng: ssh -L ${DASHBOARD_PORT}:127.0.0.1:${DASHBOARD_PORT} root@${LAN_IP}"
+  fi
+
+  caddy validate --config /etc/caddy/Caddyfile >>"${LOG_FILE}" 2>&1 \
+    || die "Caddyfile sinh ra không hợp lệ — xem ${LOG_FILE}."
+  systemctl enable caddy >/dev/null 2>&1 || true
+  systemctl restart caddy || die "Không khởi động được Caddy."
+  log "Caddy đã chạy: panel ở https://${DOMAIN}, chat UI ở https://${DOMAIN}:${CHAT_TLS_PORT}"
+fi
+
 # ---- 10. Tường lửa (chỉ khi UFW đang bật) ---------------------------------
 if command -v ufw &>/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
   step "10. Mở cổng trên UFW"
-  if [[ -n "$ALLOW_LAN" ]]; then
+  if [[ "$MODE" == "vps" ]]; then
+    # Panel và chat UI đều nấp sau Caddy → chỉ mở cổng của Caddy.
+    ufw allow 80/tcp  comment 'caddy-http'  >/dev/null 2>&1 || true
+    ufw allow 443/tcp comment 'caddy-https' >/dev/null 2>&1 || true
+    # Chỉ mở cổng chat UI khi nó có mật khẩu (khớp với Caddyfile ở bước 9b).
+    if [[ "$CHAT_AUTH_OK" == "true" ]]; then
+      ufw allow "${CHAT_TLS_PORT}/tcp" comment 'hermes-chat-tls' >/dev/null 2>&1 || true
+    else
+      ufw delete allow "${CHAT_TLS_PORT}/tcp" >/dev/null 2>&1 || true
+    fi
+    # Cổng panel/dashboard thô không được phơi ra: nếu lần cài trước đã mở thì đóng lại.
+    ufw delete allow "${PANEL_PORT}/tcp" >/dev/null 2>&1 || true
+    ufw delete allow "${DASHBOARD_PORT}/tcp" >/dev/null 2>&1 || true
+    log "Đã mở 80/443$([[ "$CHAT_AUTH_OK" == "true" ]] && echo "/${CHAT_TLS_PORT}"); đóng ${PANEL_PORT} và ${DASHBOARD_PORT} khỏi Internet"
+  elif [[ -n "$ALLOW_LAN" ]]; then
     ufw allow from "$ALLOW_LAN" to any port "${PANEL_PORT}" proto tcp comment 'hermes-panel' || true
     [[ "$CHAT_LOCAL" == "true" ]] || \
       ufw allow from "$ALLOW_LAN" to any port "${DASHBOARD_PORT}" proto tcp comment 'hermes-chat' || true
@@ -530,8 +670,13 @@ log "    hermes-panel      : $(svc hermes-panel.service)"
 log "    hermes-gateway    : $(svc hermes-gateway.service)"
 log "    hermes-dashboard  : $(svc hermes-dashboard.service)"
 log ""
+if [[ "$MODE" == "vps" ]]; then
+log "  PANEL:"
+log "    https://${DOMAIN}     $([[ "$PANEL_OK" == true ]] && echo '(đã phản hồi)' || echo '(chưa phản hồi — xem journalctl -u hermes-panel)')"
+else
 log "  PANEL (trỏ Nginx Proxy Manager vào đây):"
 log "    http://${LAN_IP}:${PANEL_PORT}     $([[ "$PANEL_OK" == true ]] && echo '(đã phản hồi)' || echo '(chưa phản hồi — xem journalctl -u hermes-panel)')"
+fi
 log "    Tài khoản : ${ADMIN_USER}"
 if [[ -n "$PASSWORD_PLAIN" ]]; then
 log "    Mật khẩu  : ${PASSWORD_PLAIN}     <-- LƯU LẠI NGAY, chỉ hiện một lần"
@@ -547,9 +692,15 @@ log "    Chat UI chỉ nghe 127.0.0.1 (chưa đặt được mật khẩu hoặc
 log "    Xem tạm bằng SSH tunnel:  ssh -L ${DASHBOARD_PORT}:127.0.0.1:${DASHBOARD_PORT} root@${LAN_IP}"
 fi
 log ""
+if [[ "$MODE" == "vps" ]]; then
+log "  Caddy tự lo TLS — không cần Nginx Proxy Manager."
+log "    Panel   : https://${DOMAIN}"
+log "    Chat UI : https://${DOMAIN}:${CHAT_TLS_PORT}"
+else
 log "  Trên Nginx Proxy Manager:"
 log "    Panel   -> Forward: ${LAN_IP}:${PANEL_PORT}   (bật Websockets)"
 log "    Chat UI -> Forward: ${LAN_IP}:${DASHBOARD_PORT}  (bật Websockets)"
+fi
 log ""
 log "  Bước tiếp theo: mở panel → đăng nhập → 'Đăng nhập ChatGPT' → 'Kết nối Zalo'."
 log "  Log cài đặt: ${LOG_FILE}"
