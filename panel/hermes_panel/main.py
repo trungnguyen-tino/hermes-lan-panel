@@ -36,9 +36,12 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(HTTPException)
     async def http_error(request: Request, exc: HTTPException) -> JSONResponse:
+        # Giữ header của HTTPException (vd WWW-Authenticate ở lỗi 401) — dựng
+        # JSONResponse mới mà quên chúng là client mất manh mối để thử lại.
         return JSONResponse(
             status_code=exc.status_code,
             content=ApiResponse(ok=False, error=str(exc.detail)).model_dump(),
+            headers=exc.headers,
         )
 
     @app.exception_handler(Exception)

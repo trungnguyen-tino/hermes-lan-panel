@@ -32,6 +32,7 @@ class Settings:
     admin_user: str
     password_hash: str
     session_secret: str
+    api_key: str = ""
     session_ttl: int = 7 * 86400
 
     @property
@@ -74,6 +75,7 @@ def build_settings(env_file: str | None = None) -> Settings:
         admin_user=_value(env, "HERMES_PANEL_USER", "admin"),
         password_hash=_value(env, "HERMES_PANEL_PASSWORD_HASH"),
         session_secret=_value(env, "HERMES_PANEL_SESSION_SECRET"),
+        api_key=_value(env, "HERMES_PANEL_API_KEY"),
     )
 
 

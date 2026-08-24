@@ -298,6 +298,7 @@ hash_password() {  # đọc mật khẩu qua stdin để không lộ trong `ps`
 EXISTING_HASH=$(read_env_value HERMES_PANEL_PASSWORD_HASH)
 EXISTING_SECRET=$(read_env_value HERMES_PANEL_SESSION_SECRET)
 EXISTING_GATEWAY_TOKEN=$(read_env_value HERMES_GATEWAY_TOKEN)
+EXISTING_API_KEY=$(read_env_value HERMES_PANEL_API_KEY)
 
 PASSWORD_PLAIN=""
 if [[ -n "$ADMIN_PASS" ]]; then
@@ -313,6 +314,9 @@ else
 fi
 SESSION_SECRET="${EXISTING_SECRET:-$(openssl rand -hex 32)}"
 GATEWAY_TOKEN="${EXISTING_GATEWAY_TOKEN:-$(openssl rand -hex 32)}"
+# Khoá gọi API không cần đăng nhập (script, widget, n8n). Giữ nguyên qua các lần
+# cài lại để client cũ không gãy.
+PANEL_API_KEY="${EXISTING_API_KEY:-$(openssl rand -hex 32)}"
 CHAT_URL="${CHAT_URL_ARG:-$(read_env_value HERMES_CHAT_URL)}"
 if [[ -z "$CHAT_URL" ]]; then
   if [[ "$MODE" == "vps" ]]; then
@@ -342,6 +346,7 @@ HERMES_PANEL_USER=${ADMIN_USER}
 HERMES_PANEL_PASSWORD_HASH=${PASSWORD_HASH}
 HERMES_PANEL_SESSION_SECRET=${SESSION_SECRET}
 HERMES_GATEWAY_TOKEN=${GATEWAY_TOKEN}
+HERMES_PANEL_API_KEY=${PANEL_API_KEY}
 
 # --- API key nhà cung cấp (panel tự ghi khi bạn lưu từ GUI) ---
 # OPENAI_API_KEY=
@@ -354,7 +359,15 @@ HERMES_GATEWAY_TOKEN=${GATEWAY_TOKEN}
 ZALO_PERSONAL_OWNER_UID=
 ZALO_PERSONAL_SIDECAR_PORT=3838
 ZALO_PERSONAL_SESSION_DIR=/opt/data/zalo
-ZALO_PERSONAL_ALLOW_ALL_USERS=true
+# false = chỉ chủ và người trong ALLOWED_USER_IDS được gọi tool. Đặt true là
+# BẤT KỲ AI nhắn bot cũng dùng được mọi tool — đừng bật trên máy công khai.
+ZALO_PERSONAL_ALLOW_ALL_USERS=false
+# Nhân viên được dùng tool. Lưu ý format: PHẢI có tiền tố "zalo:" vì Hermes so
+# với user_id, mà adapter đặt user_id = "zalo:<uid>" cho người không phải chủ.
+# Ví dụ: ZALO_PERSONAL_ALLOWED_USER_IDS=zalo:5678,zalo:9012
+ZALO_PERSONAL_ALLOWED_USER_IDS=
+# Ai được nhắn bot (plugin gác) — uid THÔ, không tiền tố.
+ZALO_PERSONAL_ALLOWED_USERS=
 # ZALO_OWNER_NICKNAME=sếp
 EOF
   chmod 600 "${INSTALL_DIR}/.env"
@@ -377,6 +390,7 @@ else
   set_env_line HERMES_PANEL_PASSWORD_HASH "${PASSWORD_HASH}"
   set_env_line HERMES_PANEL_SESSION_SECRET "${SESSION_SECRET}"
   set_env_line HERMES_GATEWAY_TOKEN "${GATEWAY_TOKEN}"
+  set_env_line HERMES_PANEL_API_KEY "${PANEL_API_KEY}"
   grep -q '^ZALO_PERSONAL_OWNER_UID=' "${INSTALL_DIR}/.env" || cat >> "${INSTALL_DIR}/.env" <<'ZEOF'
 
 # --- Plugin Zalo (bổ sung bởi installer) ---

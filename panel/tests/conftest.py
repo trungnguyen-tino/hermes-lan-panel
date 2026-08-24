@@ -9,6 +9,7 @@ from hermes_panel.deps import get_rate_limiter, get_settings_dep
 from hermes_panel.main import create_app
 
 PASSWORD = "matkhau-test"
+API_KEY = "k" * 64
 # Cổng sidecar cố tình không dùng để test "sidecar không chạy" luôn tất định.
 UNUSED_SIDECAR_PORT = 39999
 
@@ -38,6 +39,7 @@ def settings(tmp_path) -> Settings:
         admin_user="admin",
         password_hash=hash_password(PASSWORD),
         session_secret="s" * 32,
+        api_key=API_KEY,
     )
 
 

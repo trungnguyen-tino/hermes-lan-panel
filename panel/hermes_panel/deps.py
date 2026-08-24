@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 from functools import lru_cache
 from typing import Annotated
 
@@ -42,14 +43,29 @@ def login_ips(request: Request) -> set[str]:
     return {client_ip(request), socket_ip(request)}
 
 
+def bearer_matches(header: str, api_key: str) -> bool:
+    """Khoá API gọi từ script/widget, thay cho cookie phiên.
+
+    So sánh theo thời gian hằng số: `==` trên chuỗi thoát sớm ở byte đầu khác
+    nhau, đủ để dò dần từng ký tự của khoá.
+    """
+    if not api_key or not header.startswith("Bearer "):
+        return False
+    return hmac.compare_digest(header[7:].strip(), api_key)
+
+
 def require_session(
     request: Request,
     settings: Annotated[Settings, Depends(get_settings_dep)],
 ) -> str:
+    if bearer_matches(request.headers.get("authorization", ""), settings.api_key):
+        return "__api_key__"
+
     username = verify_session(request.cookies.get(SESSION_COOKIE, ""), settings.session_secret)
     if not username:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Chưa đăng nhập hoặc phiên đã hết hạn.",
+            headers={"WWW-Authenticate": "Bearer"},
         )
     return username
