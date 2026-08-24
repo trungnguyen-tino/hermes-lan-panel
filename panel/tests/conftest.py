@@ -57,3 +57,16 @@ def auth_client(client):
     resp = client.post("/api/login", json={"username": "admin", "password": PASSWORD})
     assert resp.status_code == 200, resp.text
     return client
+
+
+@pytest.fixture
+def no_restart(monkeypatch):
+    """Chặn systemctl thật trong test — chỉ đếm số lần gọi."""
+    calls: list[str] = []
+
+    async def fake_restart(service, allowed):
+        calls.append(service)
+
+    for module in ("model", "codex", "zalo_config"):
+        monkeypatch.setattr(f"hermes_panel.routes.{module}.restart", fake_restart)
+    return calls

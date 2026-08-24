@@ -5,12 +5,14 @@ from hermes_panel.routes.model import router as model_router
 from hermes_panel.routes.session import router as session_router
 from hermes_panel.routes.system import router as system_router
 from hermes_panel.routes.zalo import router as zalo_router
+from hermes_panel.routes.zalo_config import router as zalo_config_router
 
 all_routers = [
     session_router,
     system_router,
     codex_router,
     zalo_router,
+    zalo_config_router,
     model_router,
 ]
 

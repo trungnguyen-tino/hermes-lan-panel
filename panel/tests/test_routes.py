@@ -17,19 +17,6 @@ PROTECTED = [
 ]
 
 
-@pytest.fixture
-def no_restart(monkeypatch):
-    """Chặn systemctl thật trong test — chỉ đếm số lần gọi."""
-    calls: list[str] = []
-
-    async def fake_restart(service, allowed):
-        calls.append(service)
-
-    monkeypatch.setattr("hermes_panel.routes.model.restart", fake_restart)
-    monkeypatch.setattr("hermes_panel.routes.codex.restart", fake_restart)
-    return calls
-
-
 def test_health_is_public(client):
     assert client.get("/health").json()["ok"] is True
 

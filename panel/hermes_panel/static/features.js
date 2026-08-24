@@ -380,6 +380,86 @@
     logTimer = event.currentTarget.checked ? setInterval(loadLogs, 10000) : null;
   });
 
+
+  /* ── Zalo nâng cao ────────────────────────────────────────────────────────
+     Form dựng động từ /api/zalo/settings: tuỳ chọn chỉ khai báo một nơi duy
+     nhất là zalo_settings.py bên backend. Thêm knob mới không phải sửa GUI. */
+  let zcfgLoaded = false;
+
+  function zcfgField(item) {
+    const wrap = document.createElement("div");
+    wrap.className = "field";
+    const id = "zcfg-" + item.key;
+
+    if (item.kind === "bool") {
+      wrap.innerHTML =
+        '<label class="row" style="gap:8px;align-items:center">' +
+        '<input type="checkbox" id="' + id + '">' +
+        '<span>' + item.label + '</span></label>' +
+        '<span class="hint">' + item.help + '</span>';
+      wrap.querySelector("input").checked = item.value === "true";
+    } else {
+      wrap.innerHTML =
+        '<label for="' + id + '">' + item.label + '</label>' +
+        '<input id="' + id + '" placeholder="' + (item.placeholder || "") + '">' +
+        '<span class="hint">' + item.help + '</span>';
+      wrap.querySelector("input").value = item.value || "";
+    }
+    wrap.dataset.key = item.key;
+    wrap.dataset.kind = item.kind;
+    return wrap;
+  }
+
+  async function loadZaloConfig() {
+    const box = $("zcfg-body");
+    try {
+      const data = await api("/api/zalo/settings");
+      box.innerHTML = "";
+      data.groups.forEach((group) => {
+        const items = data.settings.filter((s) => s.group === group);
+        if (!items.length) return;
+        const card = document.createElement("div");
+        card.className = "card";
+        card.innerHTML = '<div class="card-head"><div><h3>' + group + "</h3></div></div>";
+        const body = document.createElement("div");
+        body.className = "card-body";
+        items.forEach((item) => body.appendChild(zcfgField(item)));
+        card.appendChild(body);
+        box.appendChild(card);
+      });
+      zcfgLoaded = true;
+    } catch (e) {
+      box.innerHTML = '<p class="muted">Không tải được: ' + e.message + "</p>";
+    }
+  }
+
+  async function saveZaloConfig() {
+    const values = {};
+    document.querySelectorAll("#zcfg-body .field[data-key]").forEach((wrap) => {
+      const input = wrap.querySelector("input");
+      values[wrap.dataset.key] =
+        wrap.dataset.kind === "bool" ? String(input.checked) : input.value.trim();
+    });
+    const btn = $("zcfg-save");
+    btn.disabled = true;
+    try {
+      await api("/api/zalo/settings", { method: "PUT", body: { values: values } });
+      toast("Đã lưu. Gateway đang khởi động lại…");
+      await loadZaloConfig();
+    } catch (e) {
+      toast(e.message, true);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  $("zcfg-save").addEventListener("click", saveZaloConfig);
+  document.querySelector('[data-view="zalo-config"]').addEventListener("click", () => {
+    /* Nạp lười: chỉ gọi API khi người dùng thật sự mở trang, và không nạp lại
+       khi họ quay lại — tránh đè lên thứ đang gõ dở. */
+    if (!zcfgLoaded) loadZaloConfig();
+  });
+
   /* ChatGPT + Zalo bám theo vòng lặp; provider chỉ nạp một lần để không ghi đè
      lựa chọn người dùng đang gõ dở. */
   register(refreshCodex);
