@@ -34,6 +34,24 @@ def client_ip(request: Request) -> str:
     return socket_ip(request)
 
 
+# Reverse proxy (Caddy/NPM) luôn nằm cùng máy với panel.
+_TRUSTED_PROXIES = frozenset({"127.0.0.1", "::1"})
+
+
+def rate_limit_ip(request: Request) -> str:
+    """IP dùng để đếm tần suất — tin X-Forwarded-For CHỈ khi qua proxy nội bộ.
+
+    Tin vô điều kiện thì kẻ tấn công đổi header mỗi lần là thoát giới hạn.
+    Không tin gì cả thì mọi khách sau proxy dùng chung một hạn mức, một người
+    phá là chặn hết — nên phải phân biệt theo nguồn kết nối.
+    """
+    peer = socket_ip(request)
+    if peer not in _TRUSTED_PROXIES:
+        return peer
+    forwarded = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+    return forwarded or peer
+
+
 def login_ips(request: Request) -> set[str]:
     """Cả hai IP đều bị tính vào rate limit.
 

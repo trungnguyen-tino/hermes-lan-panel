@@ -56,6 +56,7 @@ không trả `Access-Control-Allow-Credentials`.
 | 413 | câu hỏi quá dài | cắt bớt trước khi gửi |
 | 429 | hỏi quá nhanh | đọc header `Retry-After` rồi thử lại |
 | 502 | agent chưa trả lời được | thường do chưa cấu hình model trong panel |
+| 503 | đang kín chỗ | đọc `Retry-After` rồi thử lại |
 
 ## Bật cho một site
 
@@ -76,6 +77,17 @@ Về bộ tool của tầng khách: để trống `HERMES_WIDGET_GUEST_TOOLSETS`
 nghĩa là cấm tool — Hermes hiểu "không chỉ định" là "dùng toàn bộ tool đã cấu
 hình". Panel vì thế luôn ép về `rag` khi giá trị rỗng. Tên một MCP server cũng là
 một toolset hợp lệ, nên `rag` cho khách đúng quyền đọc tài liệu và không hơn.
+
+## Chi phí mỗi lượt hỏi
+
+Đo trên VPS thật: mỗi lượt sinh một tiến trình `hermes -z` riêng, tốn **~192 MB
+RAM** và **~12,5 giây** kể cả khi lỗi. Vì vậy panel chặn trần **3 lượt chạy đồng
+thời** (`MAX_CONCURRENT` trong `chat_service.py`) và trả 503 khi kín, thay vì
+xếp hàng — khách đã đợi 12 giây, bắt đợi thêm hàng đợi thì họ bấm lại và mọi thứ
+tệ hơn.
+
+Nếu widget cần phục vụ đông hơn, đừng nâng con số này lên trước khi nâng RAM:
+trên máy 4GB, khoảng 10 lượt đồng thời là hết bộ nhớ và kéo sập cả bot Zalo.
 
 ⚠️ Nếu bật RAG cho khách, kho tài liệu phải là kho **riêng cho khách**. Dùng
 chung kho nội bộ là khách hỏi khéo sẽ moi được dữ liệu nội bộ.

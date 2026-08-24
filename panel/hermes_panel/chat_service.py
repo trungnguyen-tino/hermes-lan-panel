@@ -27,11 +27,17 @@ import os
 import time
 from collections import deque
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
 CHAT_TIMEOUT = 180.0
+
+# Mỗi lượt `hermes -z` là một tiến trình Python riêng, đo thực tế ~192MB và
+# ~12s. Trên VPS 4GB, chừng 10 lượt đồng thời là hết RAM và cả máy đứng — kể cả
+# gateway Zalo. Thà từ chối sớm và lịch sự còn hơn để OOM giết dịch vụ khác.
+MAX_CONCURRENT = 3
 
 
 @dataclass(frozen=True)
@@ -94,6 +100,29 @@ class RateLimiter:
 
 class ChatError(RuntimeError):
     pass
+
+
+class Busy(RuntimeError):
+    """Đã kín chỗ — người gọi nên thử lại sau, không phải lỗi hệ thống."""
+
+
+@lru_cache(maxsize=1)
+def _slots() -> asyncio.Semaphore:
+    return asyncio.Semaphore(MAX_CONCURRENT)
+
+
+async def run_guarded(
+    binary: Path, hermes_home: Path, prompt: str, tier: Tier, timeout: float = CHAT_TIMEOUT
+) -> str:
+    """Như ask_agent nhưng chặn trần số lượt chạy đồng thời.
+
+    Không xếp hàng chờ: khách đợi 12 giây đã là nhiều, đợi thêm cả hàng đợi thì
+    họ bấm lại và làm mọi thứ tệ hơn. Từ chối ngay để họ biết mà thử lại sau.
+    """
+    if _slots().locked():
+        raise Busy("Đang có nhiều người hỏi cùng lúc, thử lại sau ít giây nhé.")
+    async with _slots():
+        return await ask_agent(binary, hermes_home, prompt, tier, timeout)
 
 
 async def ask_agent(

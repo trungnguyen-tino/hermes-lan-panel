@@ -19,15 +19,16 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from hermes_panel.chat_service import (
+    Busy,
     ChatError,
     RateLimiter,
     Tier,
     admin_tier,
-    ask_agent,
     guest_tier,
+    run_guarded,
 )
 from hermes_panel.config import Settings
-from hermes_panel.deps import get_settings_dep, socket_ip
+from hermes_panel.deps import get_settings_dep, rate_limit_ip
 from hermes_panel.models import ApiResponse, ChatRequest
 
 logger = logging.getLogger(__name__)
@@ -87,12 +88,11 @@ async def chat(
             detail=f"Câu hỏi quá dài (tối đa {tier.max_chars} ký tự).",
         )
 
-    # Đếm theo IP của kết nối TCP, KHÔNG theo X-Forwarded-For: header đó do
-    # client đặt, đổi mỗi request là thoát giới hạn. Panel luôn đứng sau Caddy
-    # hoặc NPM nên IP socket là của proxy — chấp nhận giới hạn theo proxy còn
-    # hơn có một hàng rào giả.
+    # X-Forwarded-For chỉ được tin khi request đến từ proxy nội bộ — xem
+    # deps.rate_limit_ip. Tin bừa thì đổi header là thoát; không tin gì thì mọi
+    # khách sau Caddy chung một hạn mức, một người phá là chặn cả làng.
     limiter = get_chat_limiter()
-    key = f"{tier.name}:{socket_ip(request)}"
+    key = f"{tier.name}:{rate_limit_ip(request)}"
     if not limiter.allow(key, tier.per_minute):
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -101,7 +101,13 @@ async def chat(
         )
 
     try:
-        answer = await ask_agent(settings.hermes_bin, settings.hermes_home, message, tier)
+        answer = await run_guarded(settings.hermes_bin, settings.hermes_home, message, tier)
+    except Busy as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+            headers={"Retry-After": "15"},
+        )
     except ChatError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
 
