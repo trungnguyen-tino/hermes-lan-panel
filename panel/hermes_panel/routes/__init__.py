@@ -6,6 +6,7 @@ from hermes_panel.routes.session import router as session_router
 from hermes_panel.routes.system import router as system_router
 from hermes_panel.routes.zalo import router as zalo_router
 from hermes_panel.routes.zalo_config import router as zalo_config_router
+from hermes_panel.routes.zalo_runtime import router as zalo_runtime_router
 
 all_routers = [
     session_router,
@@ -13,6 +14,7 @@ all_routers = [
     codex_router,
     zalo_router,
     zalo_config_router,
+    zalo_runtime_router,
     model_router,
 ]
 

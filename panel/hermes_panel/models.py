@@ -31,3 +31,14 @@ class ApiKeyRequest(BaseModel):
 class OwnerRequest(BaseModel):
     phone: str = Field(default="", max_length=32)
     uid: str = Field(default="", max_length=64)
+
+
+class ChatModeRequest(BaseModel):
+    chat_id: str = Field(min_length=1, max_length=64)
+    mode: str = Field(min_length=1, max_length=32)
+
+
+class FriendRequest(BaseModel):
+    uid: str = Field(default="", max_length=64)
+    phone: str = Field(default="", max_length=32)
+    message: str = Field(default="", max_length=500)
