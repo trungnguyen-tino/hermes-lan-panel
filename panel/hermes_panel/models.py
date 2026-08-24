@@ -42,3 +42,14 @@ class FriendRequest(BaseModel):
     uid: str = Field(default="", max_length=64)
     phone: str = Field(default="", max_length=32)
     message: str = Field(default="", max_length=500)
+
+
+class CronJobRequest(BaseModel):
+    spec: str = Field(min_length=1, max_length=128)
+    command: str = Field(min_length=1, max_length=2000)
+    name: str = Field(default="", max_length=128)
+
+
+class CliRequest(BaseModel):
+    subcommand: str = Field(min_length=1, max_length=32)
+    args: list[str] = Field(default_factory=list, max_length=32)
