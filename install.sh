@@ -491,17 +491,53 @@ DASHBOARD_ARGS="--no-open --host ${DASHBOARD_BIND} --port ${DASHBOARD_PORT}"
 cat > /etc/systemd/system/hermes.target <<'EOF'
 [Unit]
 Description=Hermes Agent (gateway + chat UI + panel)
-Wants=hermes-gateway.service hermes-dashboard.service hermes-panel.service
+Wants=hermes-zalo-sidecar.service hermes-gateway.service hermes-dashboard.service hermes-panel.service
 After=network-online.target
 
 [Install]
 WantedBy=multi-user.target
 EOF
 
+# Sidecar Zalo chạy service RIÊNG, không để nó là tiến trình con của gateway.
+# Lý do: nằm trong cgroup của gateway thì mỗi lần `systemctl restart hermes-gateway`
+# systemd giết luôn sidecar, gateway khởi động lại gọi /health khi sidecar chưa kịp
+# lên → adapter không lấy được uid của bot. Mà uid đó chỉ đọc MỘT LẦN lúc khởi động
+# (adapter.py), nên hỏng ở đây là hỏng vĩnh viễn: hàm nhận diện @tag mở đầu bằng
+# `if not self._self_uid: return False`, khiến bot bỏ qua mọi tin có tag trong nhóm
+# mà không báo lỗi gì (nó ghi log ở mức DEBUG).
+if [[ "$WITH_ZALO" == "true" && -f "${ZALO_PLUGIN_DIR}/sidecar/server.js" ]]; then
+  cat > /etc/systemd/system/hermes-zalo-sidecar.service <<EOF
+[Unit]
+Description=Hermes Agent — sidecar Zalo (Node)
+After=network-online.target
+Wants=network-online.target
+PartOf=hermes.target
+Before=hermes-gateway.service
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=${ZALO_PLUGIN_DIR}/sidecar
+EnvironmentFile=${INSTALL_DIR}/.env
+Environment=HOME=/root
+ExecStart=/usr/bin/env node ${ZALO_PLUGIN_DIR}/sidecar/server.js
+# Before= chỉ xếp thứ tự khởi động chứ không chờ sẵn sàng. Gateway gọi /health
+# gần như ngay lập tức, nên phải chặn ở đây tới khi sidecar thật sự nghe cổng.
+ExecStartPost=/bin/bash -c 'for i in \$(seq 1 30); do curl -sf "http://127.0.0.1:\${ZALO_PERSONAL_SIDECAR_PORT:-3838}/health" >/dev/null 2>&1 && exit 0; sleep 1; done; exit 0'
+Restart=always
+RestartSec=5
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  log "Đã viết unit hermes-zalo-sidecar (chạy trước gateway, sống độc lập)"
+fi
+
 cat > /etc/systemd/system/hermes-gateway.service <<EOF
 [Unit]
 Description=Hermes Agent — Messaging Gateway
-After=network-online.target
+After=network-online.target hermes-zalo-sidecar.service
 Wants=network-online.target
 PartOf=hermes.target
 
@@ -514,7 +550,6 @@ Environment=PYTHONUNBUFFERED=1
 ExecStart=/usr/local/bin/hermes gateway run
 Restart=always
 RestartSec=5
-# Sidecar Zalo (Node) là tiến trình con nên dùng chung hạn mức bộ nhớ này.
 MemoryMax=1536M
 
 [Install]
@@ -689,6 +724,10 @@ fi
 step "11. Bật và khởi động dịch vụ"
 systemctl enable hermes.target hermes-panel.service >/dev/null 2>&1 || true
 systemctl restart hermes-panel.service
+if [[ -f /etc/systemd/system/hermes-zalo-sidecar.service ]]; then
+  systemctl enable hermes-zalo-sidecar.service >/dev/null 2>&1 || true
+  systemctl restart hermes-zalo-sidecar.service || log "CẢNH BÁO: sidecar Zalo chưa chạy được"
+fi
 if [[ "$SKIP_HERMES" != "true" ]]; then
   systemctl enable hermes-gateway.service hermes-dashboard.service >/dev/null 2>&1 || true
   systemctl restart hermes-dashboard.service || log "CẢNH BÁO: chat UI chưa chạy được"

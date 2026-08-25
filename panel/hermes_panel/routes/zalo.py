@@ -99,6 +99,23 @@ async def _ensure_sidecar(settings: Settings) -> bool:
         logger.error("Không tìm thấy sidecar Zalo tại %s", server_js)
         return False
 
+    # Ưu tiên service systemd nếu installer đã tạo: chỉ nên có MỘT chủ sở hữu
+    # sidecar. Panel tự spawn một bản rời trong khi service cũng chạy thì bản
+    # sau không bind được cổng, và lần khởi động lại kế tiếp thành xổ số.
+    if Path("/etc/systemd/system/hermes-zalo-sidecar.service").exists():
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                "systemctl", "start", "hermes-zalo-sidecar.service",
+                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+            )
+            await asyncio.wait_for(proc.wait(), timeout=20)
+        except (OSError, asyncio.TimeoutError) as exc:
+            logger.warning("Không bật được service sidecar Zalo: %s", exc)
+        for _ in range(20):
+            if _port_open(port):
+                return True
+            await asyncio.sleep(0.5)
+
     env = os.environ.copy()
     merged = settings.merged_env()
     for key in (SIDECAR_PORT_KEY, SESSION_DIR_KEY, "ZALO_PERSONAL_PROXY", "HOME"):
