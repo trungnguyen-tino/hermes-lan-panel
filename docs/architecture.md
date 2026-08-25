@@ -103,12 +103,41 @@ WebSocket thường trú, không phải nâng con số đó lên.
 
 | Triệu chứng | Nguyên nhân thật |
 |---|---|
-| Bot không trả lời tin nhóm dù đã @tag | Adapter bỏ qua tin không nhận diện được mention và ghi log ở mức **DEBUG** — gateway chạy INFO nên log trống trơn. Khi hai đầu ống bất đồng, việc đầu tiên là hạ ngưỡng log, không phải đoán |
+| Bot không trả lời tin nhóm dù đã @tag | Xem mục *"Sidecar phải là service riêng"* bên dưới — gốc rễ nằm ở thứ tự khởi động, không phải ở khâu nhận diện tag |
 | Cài lại installer nhưng code panel không đổi | Nâng cấp dựa vào `git pull --ff-only` (`install.sh`); pull hỏng — ví dụ checkout đang ở nhánh fetch tay — thì nó chỉ **ghi CẢNH BÁO rồi dùng bản cũ**, cài vẫn báo thành công. Kiểm bằng `git -C /opt/hermes-panel log --oneline -1` sau khi cài |
 | Caddyfile ghi ra nhưng không có tác dụng | systemd override trỏ Caddy sang file khác. Installer chế độ `vps` tự phát hiện và dời override ra `.bak` |
 | Rate limit chặn nhầm mọi người | Sau reverse proxy, `request.client.host` luôn là `127.0.0.1` nên hạn mức "mỗi IP" thành hạn mức chung. Chỉ tin `X-Forwarded-For` khi peer là loopback (`deps.rate_limit_ip`) |
 | Lệnh `pgrep -f` / `pkill -f` báo sai hoặc tự giết phiên SSH | Chuỗi tìm kiếm nằm trong chính cmdline của lệnh đang chạy. Luôn viết dạng `serv[e]r.js` |
 | Test rate-limit "không chặn" | Mỗi request mất ~12,5 giây nên 8 lần tuần tự trải 100 giây, vượt cửa sổ 60 giây. Phải bắn song song |
+
+## Sidecar phải là service riêng, chạy trước gateway
+
+Đây là lỗi tốn nhiều thời gian nhất, vì mọi thứ đều trông như đang hoạt động.
+
+Ban đầu sidecar Zalo là **tiến trình con của gateway**, nên nằm trong cgroup
+`system.slice/hermes-gateway.service`. Hệ quả dây chuyền:
+
+1. `systemctl restart hermes-gateway` → systemd giết cả cgroup → sidecar chết theo
+2. Gateway khởi động lại, adapter gọi `/health` của sidecar gần như ngay lập tức → *Connection refused*
+3. Adapter đọc **uid của chính bot** từ đúng lời gọi health đó và nhớ luôn, không đọc lại
+4. Adapter tự spawn sidecar; tin nhắn chảy về bình thường, sidecar báo `connected`
+5. Nhưng `_is_self_mentioned()` mở đầu bằng `if not self._self_uid: return False` → **mọi @tag trong
+   mọi nhóm bị bỏ qua vĩnh viễn**, và chỉ ghi log ở mức `DEBUG` nên gateway không in ra gì
+
+Nghĩa là một lần health thất bại lúc khởi động đủ để làm hỏng tính năng tag cho tới lần restart kế
+tiếp — mà lần restart kế tiếp lại tái lập đúng điều kiện đó. Sidecar `connected`, gateway `active`,
+log sạch, người dùng thấy "Đã nhận" — không có dấu hiệu nào để lần ra.
+
+Cách sửa: `hermes-zalo-sidecar.service` riêng, `Before=hermes-gateway.service`, kèm `ExecStartPost`
+chờ cổng thật sự nghe (vì `Before=` chỉ xếp thứ tự khởi động, không chờ sẵn sàng). Panel cũng gọi
+`systemctl start` unit đó thay vì tự spawn, để sidecar chỉ có **một chủ sở hữu**.
+
+Kiểm nhanh xem có tái diễn không:
+
+```bash
+systemd-cgls /system.slice/hermes-gateway.service   # không được thấy "node server.js" trong đây
+journalctl -u hermes-gateway | grep "health failed" # có dòng này lúc khởi động = tag sẽ hỏng
+```
 
 ## Ubuntu 26.04
 
