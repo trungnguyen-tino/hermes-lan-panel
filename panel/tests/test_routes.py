@@ -264,3 +264,16 @@ def test_zalo_status_does_not_spawn_without_a_saved_login(auth_client, monkeypat
 
     monkeypatch.setattr("hermes_panel.routes.zalo._ensure_sidecar", fail)
     assert auth_client.get("/api/zalo/status").json()["data"]["sidecar"] is False
+
+
+def test_gui_nap_du_ba_file_script(client):
+    """GUI không có bước build — thiếu một thẻ script là trang chết lặng."""
+    html = client.get("/").text
+    for name in ("app.js", "features.js", "features-system.js"):
+        assert f"/static/{name}" in html
+
+
+def test_static_phuc_vu_duoc_script_moi(client):
+    resp = client.get("/static/features-system.js")
+    assert resp.status_code == 200
+    assert "Lệnh Hermes" in resp.text
