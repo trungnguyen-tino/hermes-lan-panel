@@ -505,7 +505,36 @@ EOF
 # (adapter.py), nên hỏng ở đây là hỏng vĩnh viễn: hàm nhận diện @tag mở đầu bằng
 # `if not self._self_uid: return False`, khiến bot bỏ qua mọi tin có tag trong nhóm
 # mà không báo lỗi gì (nó ghi log ở mức DEBUG).
-if [[ "$WITH_ZALO" == "true" && -f "${ZALO_PLUGIN_DIR}/sidecar/server.js" ]]; then
+# Máy có thể cài NHIỀU plugin Zalo cùng lúc (vd một bản gốc + một bản tuỳ biến
+# cho CRM). Chúng dùng chung cổng 3838, nên phải chạy sidecar của đúng plugin
+# ĐANG BẬT — chạy nhầm bản khác thì mọi thứ vẫn "hoạt động" cho tới khi hai bản
+# lệch nhau, và lúc đó không có dấu hiệu gì để lần ra.
+ZALO_SIDECAR_JS="$(python3 - <<'PYEOF' 2>/dev/null
+import pathlib, sys
+import yaml
+
+home = pathlib.Path("/root/.hermes")
+try:
+    cfg = yaml.safe_load((home / "config.yaml").read_text(encoding="utf-8")) or {}
+except Exception:
+    cfg = {}
+enabled = set((cfg.get("plugins") or {}).get("enabled") or [])
+
+for d in sorted((home / "plugins").glob("*")):
+    manifest = d / "plugin.yaml"
+    sidecar = d / "sidecar" / "server.js"
+    if not manifest.exists() or not sidecar.exists():
+        continue
+    for line in manifest.read_text(encoding="utf-8").splitlines():
+        if line.startswith("name:") and line.split(":", 1)[1].strip() in enabled:
+            print(sidecar)
+            sys.exit(0)
+PYEOF
+)"
+[[ -n "$ZALO_SIDECAR_JS" ]] || ZALO_SIDECAR_JS="${ZALO_PLUGIN_DIR}/sidecar/server.js"
+
+if [[ "$WITH_ZALO" == "true" && -f "$ZALO_SIDECAR_JS" ]]; then
+  log "Sidecar Zalo dùng plugin đang bật: $(dirname "$(dirname "$ZALO_SIDECAR_JS")" | xargs basename)"
   cat > /etc/systemd/system/hermes-zalo-sidecar.service <<EOF
 [Unit]
 Description=Hermes Agent — sidecar Zalo (Node)
@@ -517,10 +546,10 @@ Before=hermes-gateway.service
 [Service]
 Type=simple
 User=root
-WorkingDirectory=${ZALO_PLUGIN_DIR}/sidecar
+WorkingDirectory=$(dirname "$ZALO_SIDECAR_JS")
 EnvironmentFile=${INSTALL_DIR}/.env
 Environment=HOME=/root
-ExecStart=/usr/bin/env node ${ZALO_PLUGIN_DIR}/sidecar/server.js
+ExecStart=/usr/bin/env node ${ZALO_SIDECAR_JS}
 # Before= chỉ xếp thứ tự khởi động chứ không chờ sẵn sàng. Gateway gọi /health
 # gần như ngay lập tức, nên phải chặn ở đây tới khi sidecar thật sự nghe cổng.
 ExecStartPost=/bin/bash -c 'for i in \$(seq 1 30); do curl -sf "http://127.0.0.1:\${ZALO_PERSONAL_SIDECAR_PORT:-3838}/health" >/dev/null 2>&1 && exit 0; sleep 1; done; exit 0'
