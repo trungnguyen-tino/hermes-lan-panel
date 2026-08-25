@@ -634,6 +634,34 @@ if [[ "$MODE" == "vps" ]]; then
   fi
 
   mkdir -p /var/log/caddy
+
+  # ── Điểm mở rộng cho từng máy ────────────────────────────────────────────
+  # Bộ cài GHI ĐÈ /etc/caddy/Caddyfile mỗi lần chạy, nên mọi route riêng của
+  # một máy cụ thể mà viết thẳng vào đó đều biến mất ở lần update kế tiếp — im
+  # lặng, và chỉ lộ ra khi cái gì đó bắt đầu trả 404.
+  #
+  # Route riêng vì vậy sống ở /etc/caddy/site.d/*.caddy: bộ cài tạo thư mục,
+  # `import` nó vào trong site block, và KHÔNG BAO GIỜ đụng vào nội dung bên
+  # trong. Panel không cần biết máy này chạy thêm cái gì.
+  #
+  # Placeholder là bắt buộc: `import` với glob không khớp file nào là lỗi cứng
+  # của Caddy, nên một máy chưa có route riêng vẫn phải có ít nhất một file.
+  mkdir -p /etc/caddy/site.d
+  if [[ -z "$(ls -A /etc/caddy/site.d 2>/dev/null)" ]]; then
+    cat > /etc/caddy/site.d/00-readme.caddy <<'SITEDEOF'
+# Route riêng của MÁY NÀY. Bộ cài panel không bao giờ ghi đè thư mục này.
+#
+# Đặt thêm file .caddy vào đây, ví dụ 10-webhooks.caddy:
+#
+#   handle /webhooks/* {
+#       reverse_proxy 127.0.0.1:8644
+#   }
+#
+# Nội dung được `import` vào bên trong site block của domain chính, nên viết
+# thẳng directive (handle/redir/respond...), KHÔNG bọc thêm site block nữa.
+SITEDEOF
+  fi
+
   cat > /etc/caddy/Caddyfile <<CADDYEOF
 {
     email admin@${DOMAIN}
@@ -648,7 +676,17 @@ ${DOMAIN} {
         Referrer-Policy "strict-origin-when-cross-origin"
         -Server
     }
-    reverse_proxy 127.0.0.1:${PANEL_PORT}
+    # Route riêng của máy này (nếu có) — xem /etc/caddy/site.d/.
+    # Đặt TRƯỚC catch-all bên dưới để một handle cụ thể còn cơ hội khớp.
+    import /etc/caddy/site.d/*.caddy
+
+    # Catch-all về panel. Là `handle` chứ không phải directive trần: trộn
+    # `handle` (trong site.d) với một directive trần ở cùng cấp thì thứ tự khớp
+    # do Caddy tự quyết, và route riêng sẽ thua một cách khó hiểu.
+    handle {
+        reverse_proxy 127.0.0.1:${PANEL_PORT}
+    }
+
     log {
         output file /var/log/caddy/access.log {
             roll_size 50mb
