@@ -1,25 +1,25 @@
 # hermes-lan-panel
 
-Cài **Hermes Agent** + **GUI quản lý** cho VPS/VM trong mạng nội bộ (vd `192.168.232.79`),
-truy cập qua **Nginx Proxy Manager**. Không Caddy, không Let's Encrypt, không cần domain công khai.
+Cài **Hermes Agent** + **GUI quản lý** bằng một lệnh, cho hai kiểu triển khai:
+
+| Chế độ | Dùng khi | Cách vào |
+|---|---|---|
+| `--mode lan` (mặc định) | VPS/VM trong mạng nội bộ, đã có Nginx Proxy Manager | NPM trỏ vào cổng panel |
+| `--mode vps` | VPS riêng có domain công khai | Tự cài Caddy + Let's Encrypt |
+
+Hai chế độ dùng chung toàn bộ panel; khác nhau ở lớp mạng và TLS. Lý do tách như vậy — và vì sao
+panel với chat UI không ngồi chung một cổng — xem [docs/architecture.md](docs/architecture.md).
 
 Giao diện dựng theo đúng design system của [openclaw-control-panel](https://github.com/trungnguyen-tino/openclaw-control-panel)
 (sidebar 260px chia nhóm, topbar breadcrumb + stat pill, thẻ bo tròn shadow mềm, meter card, màn hình
 đăng nhập split-hero) nhưng viết bằng HTML/CSS/JS thuần — **không npm, không build, không CDN**, nên
 cài nhanh và chạy được cả khi VPS không ra Internet.
 
-GUI chỉ gồm những thứ cần dùng hằng ngày:
-
-| Thẻ | Làm được gì |
-|---|---|
-| **Trạng thái dịch vụ** | Xem gateway / chat UI / panel đang chạy hay không, Khởi động lại – Dừng – Chạy |
-| **ChatGPT** | Đăng nhập tài khoản ChatGPT (OAuth device-code) để bot dùng làm bộ não — không cần API key |
-| **Zalo bot** | Quét QR đăng nhập bot, nhập số Zalo của sếp làm chủ bot, ngắt kết nối |
-| **Model & API key** | Đổi provider/model, lưu + kiểm tra API key (OpenAI, Anthropic, DeepSeek, Gemini, OpenRouter, Groq, xAI) |
-| **Nhật ký** | Đọc log journalctl của từng service ngay trên web |
-
-Mỗi mục là một trang riêng trong sidebar; trang **Bảng điều khiển** gộp meter RAM/ổ đĩa/tải/uptime,
-danh sách dịch vụ và tóm tắt kết nối.
+GUI gom những việc vận hành hằng ngày mà nếu không có panel thì phải SSH: đăng nhập ChatGPT, đấu bot
+Zalo bằng QR, phân quyền nhân viên, đổi model, bật kênh chat khác, đặt lịch tự động, chạy lệnh Hermes,
+đọc log. Danh sách trang hiện có nằm ở sidebar trong
+[`panel/hermes_panel/static/index.html`](panel/hermes_panel/static/index.html); danh sách endpoint
+sinh ra từ `panel/hermes_panel/routes/`.
 
 ## Cài đặt
 
@@ -57,8 +57,12 @@ CHAT UI: http://192.168.232.79:9119
 | `--allow-lan 192.168.232.0/24` | Chỉ mở cổng cho dải LAN này (khi UFW đang bật) |
 | `--skip-zalo` | Không cài plugin Zalo |
 | `--skip-hermes` | Chỉ cài/nâng cấp panel |
+| `--mode vps --domain agent.cty.vn` | Chế độ VPS riêng; A record phải trỏ sẵn về máy này |
+| `--widget-origin 'https://vina.nz'` | Site được phép gọi API chat (xem [docs/chat-api.md](docs/chat-api.md)) |
 
-## Cấu hình Nginx Proxy Manager
+Danh sách cờ đầy đủ: `bash install.sh --help`.
+
+## Chế độ LAN — cấu hình Nginx Proxy Manager
 
 **Panel** — Proxy Host:
 
@@ -75,6 +79,18 @@ CHAT UI: http://192.168.232.79:9119
 Chat UI có trang đăng nhập riêng của Hermes, **dùng chung tài khoản/mật khẩu với panel**
 (installer ghi `dashboard.basic_auth` vào `config.yaml`). Không cần chat UI thì cài lại
 với `--chat-local` — khi đó nó chỉ nghe `127.0.0.1`.
+
+## Chế độ VPS — Caddy tự lo TLS
+
+```bash
+bash install.sh --mode vps --domain agent.cty.vn --admin-pass 'MatKhauCuaSep'
+```
+
+Installer tự cài Caddy, xin Let's Encrypt và sinh `/etc/caddy/Caddyfile`. Panel ở gốc domain, chat UI
+ở cổng TLS riêng (mặc định `9443`); cả hai chỉ nghe `127.0.0.1`, UFW chỉ mở cổng của Caddy.
+
+Chat UI **chỉ được publish khi nó thực sự có mật khẩu riêng** — Caddy không gác gì cho nó. Chưa đặt
+được mật khẩu thì installer bỏ luôn cổng đó và in hướng dẫn SSH tunnel.
 
 ## Dùng hằng ngày
 
@@ -98,10 +114,11 @@ Cài lại nhiều lần vô hại: `.env` được giữ nguyên, mật khẩu 
 ## Kiến trúc
 
 ```
-Nginx Proxy Manager
-   │  http
-   ├── :8088  hermes-panel.service     GUI + API  (FastAPI, có đăng nhập)
-   └── :9119  hermes-dashboard.service Chat UI của Hermes (không mật khẩu)
+chế độ lan                          chế độ vps
+Nginx Proxy Manager                 Caddy (:80/:443/:9443, Let's Encrypt)
+   │  http                             │  https
+   ├── :8088  hermes-panel.service     GUI + API (FastAPI, có đăng nhập)
+   └── :9119  hermes-dashboard.service Chat UI của Hermes
 
            hermes-gateway.service      Bot chạy nền
               └── sidecar Zalo (Node, 127.0.0.1:3838) — tiến trình con
@@ -115,15 +132,8 @@ Nginx Proxy Manager
 | `/root/.hermes/` | `HERMES_HOME`: `config.yaml`, `auth.json`, sessions, plugin Zalo |
 | `/var/log/hermes-lan-install.log` | Nhật ký cài đặt |
 
-Ba điểm kỹ thuật panel phải xử lý đúng, đừng sửa nếu chưa nắm:
-
-1. `auth.json` → `active_provider` **được Hermes ưu tiên hơn** `config.yaml` → `model.provider`.
-   Đổi provider mà không đồng bộ trường này thì bot vẫn chạy Codex như cũ.
-2. Plugin Zalo chỉ tự chạy sidecar khi đã có `ZALO_PERSONAL_OWNER_UID`, nhưng UID chỉ biết
-   được **sau** khi quét QR → panel tự spawn sidecar cho bước QR rồi bàn giao lại cho gateway
-   (session lưu trên đĩa nên không phải quét lại).
-3. Với Codex, `model.default` **không được rỗng** và phải nằm trong catalog ChatGPT
-   (`gpt-5.5`, `gpt-5.4`…) — rỗng hoặc slug lạ sẽ làm hỏng cron job.
+Những bất biến phải giữ khi sửa code, và các bẫy đã trả giá để biết:
+[docs/architecture.md](docs/architecture.md).
 
 ## Xử lý sự cố
 
@@ -149,7 +159,7 @@ curl http://127.0.0.1:8088/health        # panel còn sống?
 cd panel
 uv venv --python 3.11 .venv
 VIRTUAL_ENV=.venv uv pip install --python .venv/bin/python -e '.[dev]'
-.venv/bin/python -m pytest -q          # 61 test
+.venv/bin/python -m pytest -q
 ```
 
 Chạy thử panel không cần VPS:
@@ -162,14 +172,21 @@ HERMES_PANEL_ENV_FILE=/đường/dẫn/panel.env .venv/bin/uvicorn hermes_panel.
 
 - Panel có đăng nhập riêng (bcrypt cost 12, session cookie ký HMAC, khoá 10 lần sai/15 phút mỗi IP).
 - API key hiển thị dạng che (`****1234`), không bao giờ trả về nguyên văn.
-- Panel chạy `root` (cần `systemctl`) — chỉ mở trong LAN hoặc sau Access List của NPM, đừng đưa thẳng ra Internet.
+- Panel chạy `root` (cần `systemctl`). Chế độ `lan` phải nấp sau NPM/LAN; chế độ `vps` đã tự bind
+  `127.0.0.1` và chỉ ra ngoài qua Caddy.
+- Ba loại khoá **tách rời nhau**, lộ cái này không mất cái kia: `HERMES_PANEL_API_KEY` (quản trị),
+  `HERMES_WIDGET_ADMIN_KEY` và `HERMES_WIDGET_PUBLIC_KEY` (chat widget — khoá công khai nằm lộ trong
+  JS của trang web). Xem [docs/chat-api.md](docs/chat-api.md).
 - Chat UI có đăng nhập riêng của Hermes (mật khẩu băm scrypt trong `config.yaml`), dùng chung tài khoản với panel.
 - Hermes ≥ 0.20 **từ chối** mở chat UI ra ngoài `127.0.0.1` khi chưa cấu hình auth; cờ `--insecure` cũ nay vô hiệu.
 
 ## Đã kiểm chứng
 
-Cài trọn vẹn trên Ubuntu 24.04.4 (4GB RAM) với **Hermes Agent v0.20.2**, đường truyền ~200KB/s:
-3 service chạy ổn định, panel đăng nhập được từ LAN, luồng device-code ChatGPT trả về URL + mã thật,
-luồng Zalo spawn được sidecar và trả về ảnh QR.
+Đã cài chạy thật ở cả hai chế độ:
+
+- **`lan`** — Ubuntu 24.04.4, 4GB RAM, Hermes v0.20.2: 3 service ổn định, đăng nhập được từ LAN,
+  device-code ChatGPT trả URL + mã thật, Zalo spawn sidecar và trả ảnh QR.
+- **`vps`** — Ubuntu 26.04, 4GB RAM: HTTPS Let's Encrypt cho domain thật, chỉ mở 22/80/443/9443,
+  bot Zalo nhận tin và cấp quyền qua pairing, API chat hai tầng chặn đúng ở 401/413/429/503.
 
 MIT. Hermes Agent là sản phẩm của Nous Research (MIT), dự án này không liên kết với họ.
