@@ -21,6 +21,10 @@ def _https(request: Request) -> bool:
     return request.url.scheme == "https"
 
 
+def _cookie_path(settings: Settings) -> str:
+    return f"{settings.base_path}/"
+
+
 @router.post("/api/login", response_model=ApiResponse)
 async def login(
     body: LoginRequest,
@@ -57,14 +61,19 @@ async def login(
         httponly=True,
         samesite="lax",
         secure=_https(request),
-        path="/",
+        # Dưới tiền tố (vd /panel) thì cookie chỉ gửi cho panel, không lọt sang
+        # dashboard Hermes hay /crm/ cùng domain.
+        path=_cookie_path(settings),
     )
     return ApiResponse(ok=True, data={"username": body.username, "expires_at": expiry})
 
 
 @router.post("/api/logout", response_model=ApiResponse)
-async def logout(response: Response) -> ApiResponse:
-    response.delete_cookie(SESSION_COOKIE, path="/")
+async def logout(
+    response: Response,
+    settings: Annotated[Settings, Depends(get_settings_dep)],
+) -> ApiResponse:
+    response.delete_cookie(SESSION_COOKIE, path=_cookie_path(settings))
     return ApiResponse(ok=True, data={"logged_out": True})
 
 
