@@ -31,3 +31,6 @@ hermes_panel = ["static/*"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+# Test import `tests.conftest`; không có dòng này thì `pytest panel/tests` chạy
+# từ gốc repo hỏng ngay ở bước collect.
+pythonpath = ["."]
