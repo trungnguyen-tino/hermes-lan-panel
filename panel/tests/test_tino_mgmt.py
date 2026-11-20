@@ -294,6 +294,12 @@ def test_file_chi_chua_khoa_cung_doc_duoc(make_client, tino_settings, mgmt_ready
     assert mgmt_ready.calls[-1]["auth"] == AUTH
 
 
+def test_trang_chu_bao_che_do_tino(tino_client):
+    html = tino_client.get("/").text
+    assert '<meta name="panel-backend" content="tino-mgmt">' in html
+    assert "Nâng cấp" in html and "git stash" in html  # cảnh báo trên trang Tổng quan
+
+
 def test_default_khong_ghi_env_cua_may(tino_client, mgmt_ready, tino_settings):
     """Ở chế độ tino-mgmt panel không đụng .env của default."""
     before = read_env(tino_settings.hermes_root / ".env")

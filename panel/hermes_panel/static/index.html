@@ -2,9 +2,13 @@
 <html lang="vi">
 <head>
 <meta charset="utf-8">
+<!-- Server thay <base href> theo PANEL_BASE_PATH và nội dung panel-backend theo
+     PANEL_BACKEND. Mọi đường dẫn bên dưới phải là tương đối (static/…, api/…). -->
+<base href="/">
+<meta name="panel-backend" content="local">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Hermes Panel</title>
-<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="static/style.css">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🤖</text></svg>">
 </head>
 <body>
@@ -94,7 +98,7 @@
         Zalo bot
         <span class="badge" id="nav-zalo-badge">—</span>
       </button>
-      <button class="nav-item" data-view="zalo-config">
+      <button class="nav-item local-only" data-view="zalo-config">
         <span class="ic"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></span>
         Zalo nâng cao
       </button>
@@ -108,11 +112,11 @@
       </button>
 
       <div class="nav-section">Hệ thống</div>
-      <button class="nav-item" data-view="cron">
+      <button class="nav-item local-only" data-view="cron">
         <span class="ic"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>
         Lịch tự động
       </button>
-      <button class="nav-item" data-view="cli">
+      <button class="nav-item local-only" data-view="cli">
         <span class="ic"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/></svg></span>
         Lệnh Hermes
       </button>
@@ -136,6 +140,11 @@
       </div>
 
       <div class="grow"></div>
+
+      <label class="profile-pick hidden" id="profile-pick" title="Mỗi hồ sơ là một bot riêng trên máy này">
+        <span>Hồ sơ bot</span>
+        <select id="profile-select"></select>
+      </label>
 
       <div class="pills">
         <span class="pill"><i class="dot" id="pill-bot-dot"></i><span class="label">Bot</span><span class="value" id="pill-bot">—</span></span>
@@ -167,6 +176,11 @@
             <button class="primary" id="refresh-btn">Làm mới</button>
           </div>
         </div>
+
+        <p class="notice warn hidden" id="tino-upgrade-warning">
+          ⚠️ Đừng bấm “Nâng cấp” trên trang quản lý của tino.vn — bước đó chạy <code>git stash</code>
+          trên plugin Zalo và làm mất các bản vá đang chạy trên máy này.
+        </p>
 
         <div class="grid cols-4">
           <div class="meter">
@@ -290,6 +304,16 @@
             </p>
           </div>
         </div>
+
+        <!-- Cấu hình bot Zalo của hồ sơ phụ (chỉ chế độ tino-mgmt) -->
+        <div class="card hidden" id="zalo-profile-box">
+          <div class="card-head">
+            <div><h3>Cấu hình bot Zalo của hồ sơ <span id="zalo-profile-name">—</span></h3>
+            <p>Mỗi hồ sơ cần cổng sidecar và thư mục phiên riêng, khác của hồ sơ default. Lưu xong gateway tự khởi động lại.</p></div>
+            <button class="primary" id="zalo-profile-save">Lưu cấu hình</button>
+          </div>
+          <div class="card-body" id="zalo-profile-body"><p class="muted">Đang tải…</p></div>
+        </div>
       </section>
 
       <!-- ── Zalo nâng cao ── -->
@@ -404,6 +428,7 @@
                 <button class="primary" id="model-save">Lưu model</button>
                 <button id="model-reload">Tải lại danh sách</button>
               </div>
+              <p class="muted small hidden" id="model-profile-note" style="margin:12px 0 0"></p>
             </div>
           </div>
 
@@ -470,8 +495,9 @@
 
 <div id="toast" class="toast hidden"></div>
 
-<script src="/static/app.js"></script>
-<script src="/static/features.js"></script>
-<script src="/static/features-system.js"></script>
+<script src="static/app.js"></script>
+<script src="static/features.js"></script>
+<script src="static/features-system.js"></script>
+<script src="static/features-profile.js"></script>
 </body>
 </html>

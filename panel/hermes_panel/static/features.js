@@ -3,6 +3,7 @@
   "use strict";
 
   const { $, api, toast, register } = window.Panel;
+  const Panel = window.Panel;
 
   /* Một trạng thái hiện ở 3 chỗ: thẻ chi tiết, mục sidebar, dòng tổng quan.
      Sidebar hẹp nên dùng nhãn rút gọn, rỗng thì ẩn hẳn cho đỡ rối. */
@@ -22,7 +23,7 @@
   const CODEX_IDS = ["codex-badge", "nav-codex-badge", "ov-codex"];
 
   async function refreshCodex() {
-    const data = await api("/api/codex/status");
+    const data = await api("api/codex/status");
     const box = $("codex-pending");
 
     if (data.status === "connected") {
@@ -51,7 +52,7 @@
     button.disabled = true;
     setBadge(CODEX_IDS, "đang tạo mã…", "warn", "chờ");
     try {
-      const data = await api("/api/codex/start", { method: "POST" });
+      const data = await api("api/codex/start", { method: "POST" });
       $("codex-url").textContent = data.url;
       $("codex-url").href = data.url;
       $("codex-code").textContent = data.code || "—";
@@ -80,7 +81,7 @@
   $("codex-disable").addEventListener("click", async () => {
     if (!confirm("Ngắt kết nối ChatGPT? Bot sẽ ngừng dùng tài khoản này.")) return;
     try {
-      await api("/api/codex/disable", { method: "POST", body: {} });
+      await api("api/codex/disable", { method: "POST", body: {} });
       toast("Đã ngắt ChatGPT. Chọn nhà cung cấp khác nếu cần.", "ok");
     } catch (e) {
       toast(e.message, "err");
@@ -94,7 +95,7 @@
     if (!raw) return toast("Chưa dán nội dung auth.json.", "err");
     button.disabled = true;
     try {
-      await api("/api/codex/import", { method: "POST", body: { auth_json: raw } });
+      await api("api/codex/import", { method: "POST", body: { auth_json: raw } });
       $("codex-json").value = "";
       toast("Đã nạp auth.json.", "ok");
     } catch (e) {
@@ -117,11 +118,12 @@
 
   function showQr() {
     $("zalo-qr-box").classList.remove("hidden");
-    $("zalo-qr").src = "/api/zalo/qr?t=" + Date.now();
+    // <img> không đi qua api() nên tự gắn hồ sơ vào đường dẫn.
+    $("zalo-qr").src = Panel.withProfile("api/zalo/qr?t=" + Date.now());
   }
 
   async function refreshZalo() {
-    const data = await api("/api/zalo/status");
+    const data = await api("api/zalo/status");
     const label = ZALO_LABEL[data.status] || [data.status, "", ""];
     setBadge(ZALO_IDS, label[0], label[1], label[2]);
 
@@ -144,7 +146,7 @@
     button.disabled = true;
     setBadge(ZALO_IDS, "đang khởi động…", "warn", "chờ");
     try {
-      const data = await api("/api/zalo/connect", { method: "POST" });
+      const data = await api("api/zalo/connect", { method: "POST" });
       if (data.status === "connected") {
         toast("Bot đã đăng nhập sẵn.", "ok");
       } else {
@@ -165,7 +167,7 @@
     if (!phone) return toast("Nhập số Zalo của sếp.", "err");
     button.disabled = true;
     try {
-      await api("/api/zalo/set-owner", { method: "POST", body: { phone: phone } });
+      await api("api/zalo/set-owner", { method: "POST", body: { phone: phone } });
       toast("Đã đặt chủ bot, gateway đang khởi động lại…", "ok");
       $("zalo-phone").value = "";
     } catch (e) {
@@ -179,7 +181,7 @@
   $("zalo-disconnect").addEventListener("click", async () => {
     if (!confirm("Đăng xuất tài khoản Zalo của bot?")) return;
     try {
-      await api("/api/zalo/disconnect", { method: "POST" });
+      await api("api/zalo/disconnect", { method: "POST" });
       toast("Đã đăng xuất Zalo.", "ok");
     } catch (e) {
       toast(e.message, "err");
@@ -198,7 +200,7 @@
   }
 
   async function loadProviders() {
-    const data = await api("/api/providers");
+    const data = await api("api/providers");
     providers = data.providers || [];
 
     const select = $("provider-select");
@@ -244,6 +246,17 @@
     if (!provider) return;
     $("provider-desc").textContent = provider.description || "";
 
+    // API key của hồ sơ phụ nằm trong .env của hồ sơ đó; panel chưa sửa được.
+    const secondary = Panel.profile() !== "default";
+    $("model-profile-note").classList.toggle("hidden", !secondary);
+    if (secondary) {
+      $("model-profile-note").textContent =
+        "Hồ sơ " + Panel.profile() + " dùng API key có sẵn trong .env của hồ sơ; ở đây chỉ đổi nhà cung cấp và model.";
+      $("apikey-box").classList.add("hidden");
+      $("oauth-box").classList.add("hidden");
+      return;
+    }
+
     const needsKey = Boolean(provider.env_key);
     $("apikey-box").classList.toggle("hidden", !needsKey);
     $("oauth-box").classList.toggle("hidden", needsKey);
@@ -267,7 +280,7 @@
     hint.textContent = refresh ? "đang hỏi lại Hermes…" : "đang tải danh sách từ Hermes…";
     try {
       const data = await api(
-        "/api/models?provider=" + encodeURIComponent(provider) + (refresh ? "&refresh=1" : "")
+        "api/models?provider=" + encodeURIComponent(provider) + (refresh ? "&refresh=1" : "")
       );
       const list = $("model-list");
       list.innerHTML = "";
@@ -308,7 +321,7 @@
     const button = event.currentTarget;   // giữ tham chiếu TRƯỚC await
     button.disabled = true;
     try {
-      const data = await api("/api/model", {
+      const data = await api("api/model", {
         method: "PUT",
         body: { provider: $("provider-select").value, model: $("model-input").value.trim() },
       });
@@ -328,7 +341,7 @@
     if (!key) return toast("Chưa nhập API key.", "err");
     button.disabled = true;
     try {
-      await api("/api/api-key", {
+      await api("api/api-key", {
         method: "PUT",
         body: { provider: $("provider-select").value, api_key: key },
       });
@@ -346,7 +359,7 @@
   $("apikey-delete").addEventListener("click", async () => {
     if (!confirm("Xoá API key của nhà cung cấp này?")) return;
     try {
-      await api("/api/api-key?provider=" + encodeURIComponent($("provider-select").value), {
+      await api("api/api-key?provider=" + encodeURIComponent($("provider-select").value), {
         method: "DELETE",
       });
       toast("Đã xoá key.", "ok");
@@ -362,7 +375,7 @@
   async function loadLogs() {
     try {
       const data = await api(
-        "/api/logs?service=" + $("log-service").value + "&lines=" + $("log-lines").value
+        "api/logs?service=" + $("log-service").value + "&lines=" + $("log-lines").value
       );
       const output = $("log-output");
       output.textContent = data.lines.join("\n") || "(trống)";
@@ -413,7 +426,7 @@
   async function loadZaloConfig() {
     const box = $("zcfg-body");
     try {
-      const data = await api("/api/zalo/settings");
+      const data = await api("api/zalo/settings");
       box.innerHTML = "";
       data.groups.forEach((group) => {
         const items = data.settings.filter((s) => s.group === group);
@@ -443,7 +456,7 @@
     const btn = $("zcfg-save");
     btn.disabled = true;
     try {
-      await api("/api/zalo/settings", { method: "PUT", body: { values: values } });
+      await api("api/zalo/settings", { method: "PUT", body: { values: values } });
       toast("Đã lưu. Gateway đang khởi động lại…");
       await loadZaloConfig();
     } catch (e) {
@@ -458,6 +471,14 @@
     /* Nạp lười: chỉ gọi API khi người dùng thật sự mở trang, và không nạp lại
        khi họ quay lại — tránh đè lên thứ đang gõ dở. */
     if (!zcfgLoaded) loadZaloConfig();
+  });
+
+  /* Đổi hồ sơ: bỏ danh sách provider đang giữ để lượt làm mới kế tiếp nạp lại
+     model của hồ sơ mới (không giữ lựa chọn cũ của hồ sơ trước). */
+  Panel.onProfileChange(() => {
+    providers = [];
+    $("provider-select").innerHTML = "";
+    $("model-input").value = "";
   });
 
   /* ChatGPT + Zalo bám theo vòng lặp; provider chỉ nạp một lần để không ghi đè

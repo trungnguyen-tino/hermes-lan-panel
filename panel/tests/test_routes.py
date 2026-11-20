@@ -266,11 +266,14 @@ def test_zalo_status_does_not_spawn_without_a_saved_login(auth_client, monkeypat
     assert auth_client.get("/api/zalo/status").json()["data"]["sidecar"] is False
 
 
-def test_gui_nap_du_ba_file_script(client):
-    """GUI không có bước build — thiếu một thẻ script là trang chết lặng."""
+def test_gui_nap_du_cac_file_script(client):
+    """GUI không có bước build — thiếu một thẻ script là trang chết lặng.
+
+    Đường dẫn phải tương đối (`static/...`) để chạy được dưới tiền tố /panel.
+    """
     html = client.get("/").text
-    for name in ("app.js", "features.js", "features-system.js"):
-        assert f"/static/{name}" in html
+    for name in ("app.js", "features.js", "features-system.js", "features-profile.js"):
+        assert f'src="static/{name}"' in html
 
 
 def test_static_phuc_vu_duoc_script_moi(client):

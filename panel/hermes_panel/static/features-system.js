@@ -47,7 +47,7 @@
       const token = card.querySelector("[data-token]").value.trim();
       if (!token) return toast("Cần nhập token để bật kênh này.", true);
       try {
-        await api("/api/channels/" + ch.channel, {
+        await api("api/channels/" + ch.channel, {
           method: "PUT",
           body: { token: token, extras: extras },
         });
@@ -62,7 +62,7 @@
     if (del) {
       del.addEventListener("click", async () => {
         try {
-          await api("/api/channels/" + ch.channel, { method: "DELETE" });
+          await api("api/channels/" + ch.channel, { method: "DELETE" });
           toast("Đã tắt " + ch.label + ".");
           loadChannels();
         } catch (e) {
@@ -76,7 +76,7 @@
   async function loadChannels() {
     const box = $("ch-body");
     try {
-      const data = await api("/api/channels");
+      const data = await api("api/channels");
       box.innerHTML = "";
       data.channels.forEach((ch) => box.appendChild(channelCard(ch)));
     } catch (e) {
@@ -88,7 +88,7 @@
   async function loadCron() {
     const out = $("cron-list");
     try {
-      const data = await api("/api/cron");
+      const data = await api("api/cron");
       out.textContent = data.jobs.length ? data.jobs.join("\n") : "Chưa có việc nào.";
     } catch (e) {
       out.textContent = "Không tải được: " + e.message;
@@ -102,7 +102,7 @@
     const btn = $("cron-add");
     btn.disabled = true;
     try {
-      await api("/api/cron", {
+      await api("api/cron", {
         method: "POST",
         body: { spec: spec, command: command, name: $("cron-name").value.trim() },
       });
@@ -153,7 +153,7 @@
     btn.disabled = true;
     out.textContent = "Đang chạy…";
     try {
-      const data = await api("/api/cli", {
+      const data = await api("api/cli", {
         method: "POST",
         body: {
           subcommand: $("cli-sub").value,
@@ -170,6 +170,7 @@
   }
 
   onOpen("channels", loadChannels);
+  window.Panel.onProfileChange(loadChannels);
   onOpen("cron", loadCron);
   onOpen("cli", fillSubcommands);
   $("cron-refresh").addEventListener("click", loadCron);

@@ -4,6 +4,20 @@
 
   const $ = (id) => document.getElementById(id);
 
+  /* Chế độ do server chèn vào trang: "local" (lan/vps) hoặc "tino-mgmt". Mọi
+     đường dẫn API là tương đối ("api/..."): <base href> lo phần tiền tố /panel. */
+  const BACKEND = (document.querySelector('meta[name="panel-backend"]') || {}).content || "local";
+  const TINO = BACKEND === "tino-mgmt";
+
+  /* Hồ sơ bot đang chọn. "default" thì không gửi tham số — request y như trước. */
+  let profile = "default";
+  const profileHooks = [];
+
+  function withProfile(path) {
+    if (profile === "default") return path;
+    return path + (path.indexOf("?") === -1 ? "?" : "&") + "profile=" + encodeURIComponent(profile);
+  }
+
   let toastTimer = null;
   function toast(message, kind) {
     const el = $("toast");
@@ -21,7 +35,7 @@
       init.headers["Content-Type"] = "application/json";
       init.body = JSON.stringify(opts.body);
     }
-    const resp = await fetch(path, init);
+    const resp = await fetch(withProfile(path), init);
     if (resp.status === 401) {
       showLogin();
       throw new Error("Phiên đăng nhập đã hết hạn.");
@@ -56,7 +70,7 @@
     const err = $("login-error");
     err.classList.add("hidden");
     try {
-      const data = await api("/api/login", {
+      const data = await api("api/login", {
         method: "POST",
         body: { username: $("login-user").value, password: $("login-pass").value },
       });
@@ -76,7 +90,7 @@
 
   $("logout-btn").addEventListener("click", async () => {
     try {
-      await api("/api/logout", { method: "POST" });
+      await api("api/logout", { method: "POST" });
     } catch (e) { /* vẫn đăng xuất kể cả khi lỗi mạng */ }
     showLogin();
   });
@@ -146,9 +160,14 @@
   /* ─── Thông tin máy + dịch vụ ───────────────────────────────── */
   const STATE_LABEL = { active: "đang chạy", inactive: "đã dừng", failed: "lỗi", unknown: "không rõ" };
   const SERVICE_DESC = {
-    "hermes-gateway": "Bot xử lý tin nhắn",
+    "hermes-gateway": TINO
+      ? "Bot xử lý tin nhắn — các nút tác động cả gateway lẫn giao diện chat"
+      : "Bot xử lý tin nhắn",
     "hermes-dashboard": "Giao diện chat",
     "hermes-panel": "Trang quản lý này",
+    "hermes-mgmt": "Bộ quản lý của Tino",
+    "hermes-openviking": "Dịch vụ OpenViking",
+    caddy: "Máy chủ web (HTTPS)",
   };
 
   function stateTone(state) {
@@ -165,7 +184,7 @@
   }
 
   async function loadInfo() {
-    const info = await api("/api/info");
+    const info = await api("api/info");
     const version = shortVersion(info.hermes_version);
     $("head-host").textContent = info.hostname + " · " + info.ip + " · Hermes " + version;
     $("chat-link").href = info.chat_url;
@@ -175,7 +194,7 @@
   }
 
   async function loadStatus() {
-    const data = await api("/api/status");
+    const data = await api("api/status");
 
     const box = $("services");
     box.innerHTML = "";
@@ -234,7 +253,7 @@
   async function serviceAction(service, action, button) {
     button.disabled = true;
     try {
-      await api("/api/services/" + service + "/" + action, { method: "POST" });
+      await api("api/services/" + service + "/" + action, { method: "POST" });
       toast(service + ": đã " + (action === "restart" ? "khởi động lại" : action === "stop" ? "dừng" : "chạy"), "ok");
       setTimeout(loadStatus, 1500);
     } catch (e) {
@@ -254,6 +273,64 @@
     });
   });
 
+  /* ─── Hồ sơ bot (chỉ chế độ tino-mgmt) ──────────────────────── */
+  const PROFILE_STORE = "hermes-panel-profile";
+
+  function rememberProfile(name) {
+    try { localStorage.setItem(PROFILE_STORE, name); } catch (e) { /* trình duyệt chặn lưu trữ */ }
+  }
+
+  function savedProfile() {
+    try { return localStorage.getItem(PROFILE_STORE) || "default"; } catch (e) { return "default"; }
+  }
+
+  async function loadProfiles() {
+    const data = await api("api/profiles");
+    const names = data.profiles.map((p) => p.name);
+    const select = $("profile-select");
+    select.innerHTML = "";
+    data.profiles.forEach((p) => {
+      const option = document.createElement("option");
+      option.value = p.name;
+      option.textContent = p.managed_by === "hermes-mgmt"
+        ? p.name + " (bộ quản lý Tino)"
+        : p.name + " (panel quản lý)";
+      select.appendChild(option);
+    });
+    const wanted = savedProfile();
+    setProfile(names.indexOf(wanted) === -1 ? "default" : wanted, false);
+    $("profile-pick").classList.toggle("hidden", names.length < 2);
+  }
+
+  /* Các trang theo hồ sơ (Zalo, kênh chat, model) tự nạp lại khi đổi hồ sơ. */
+  function runProfileHooks() {
+    profileHooks.forEach((fn) => {
+      try {
+        const result = fn(profile);
+        if (result && result.catch) result.catch(() => {});
+      } catch (e) { /* một mục lỗi không chặn mục khác */ }
+    });
+  }
+
+  function setProfile(name, notify) {
+    profile = name;
+    $("profile-select").value = name;
+    rememberProfile(name);
+    if (!notify) return;
+    runProfileHooks();
+    Panel.refreshAll();
+  }
+
+  $("profile-select").addEventListener("change", (event) => {
+    setProfile(event.currentTarget.value, true);
+    toast("Đang xem hồ sơ " + profile + ".", "ok");
+  });
+
+  if (TINO) {
+    $("tino-upgrade-warning").classList.remove("hidden");
+    document.querySelectorAll(".local-only").forEach((el) => el.classList.add("hidden"));
+  }
+
   /* ─── Vòng lặp cập nhật ─────────────────────────────────────── */
   const tasks = [];       // các hàm refresh do features.js đăng ký
   let timer = null;
@@ -265,6 +342,10 @@
     showLogin: showLogin,
     selectView: selectView,
     register: (fn) => tasks.push(fn),
+    tino: TINO,
+    profile: () => profile,
+    withProfile: withProfile,
+    onProfileChange: (fn) => profileHooks.push(fn),
     refreshAll: async function () {
       for (const job of [loadStatus].concat(tasks)) {
         try {
@@ -277,7 +358,15 @@
     startPolling: function () {
       if (timer) return;
       loadInfo().catch(() => {});
-      Panel.refreshAll();
+      if (TINO) {
+        // Chọn đúng hồ sơ TRƯỚC lượt làm mới đầu, để các thẻ không hiện nhầm hồ sơ.
+        loadProfiles().catch(() => {}).then(() => {
+          runProfileHooks();
+          Panel.refreshAll();
+        });
+      } else {
+        Panel.refreshAll();
+      }
       timer = setInterval(() => Panel.refreshAll(), 8000);
     },
     stopPolling: function () {
@@ -288,7 +377,7 @@
   window.Panel = Panel;
 
   /* Khởi động: còn phiên thì vào thẳng bảng điều khiển. */
-  fetch("/api/me", { credentials: "same-origin" })
+  fetch("api/me", { credentials: "same-origin" })
     .then((resp) => (resp.ok ? resp.json() : null))
     .then((payload) => {
       if (payload && payload.data) {
