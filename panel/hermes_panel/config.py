@@ -7,14 +7,25 @@ visible without restarting the service.
 
 from __future__ import annotations
 
+import logging
 import os
+import re
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
 from hermes_panel.envfile import read_env
 
+logger = logging.getLogger(__name__)
+
 DEFAULT_ENV_FILE = "/opt/hermes/.env"
+
+# PANEL_BACKEND: "local" = panel tự điều khiển systemd/.env (chế độ lan và vps);
+# "tino-mgmt" = máy do Tino cài sẵn bộ quản lý hermes-mgmt, panel gọi qua nó.
+BACKEND_LOCAL = "local"
+BACKEND_TINO = "tino-mgmt"
+# Giá trị này được chèn vào <base href> của trang — chỉ nhận ký tự an toàn.
+_BASE_PATH_RE = re.compile(r"^(/[A-Za-z0-9._-]+)+$")
 
 # systemctl actions are only ever run against this allowlist.
 ALLOWED_SERVICES = ("hermes-gateway", "hermes-dashboard", "hermes-panel", "hermes.target")
@@ -39,6 +50,15 @@ class Settings:
     widget_guest_toolsets: str = "rag"
     widget_origins: tuple[str, ...] = ()
     session_ttl: int = 7 * 86400
+    base_path: str = ""
+    backend: str = BACKEND_LOCAL
+    mgmt_url: str = "http://127.0.0.1:9997"
+    mgmt_key_file: Path = Path(DEFAULT_ENV_FILE)
+    hermes_root: Path = Path("/root/.hermes")
+
+    @property
+    def tino_mgmt(self) -> bool:
+        return self.backend == BACKEND_TINO
 
     @property
     def hermes_env_file(self) -> Path:
@@ -55,6 +75,18 @@ class Settings:
 def _value(env: dict[str, str], key: str, default: str = "") -> str:
     """Process env wins (systemd injected it), then the file, then default."""
     return os.environ.get(key) or env.get(key, "") or default
+
+
+def normalize_base_path(raw: str) -> str:
+    """Chuẩn hoá tiền tố: `/panel/` thành `/panel`; rỗng hoặc `/` thành "" (gốc domain)."""
+    trimmed = (raw or "").strip().strip("/")
+    if not trimmed:
+        return ""
+    candidate = "/" + trimmed
+    if not _BASE_PATH_RE.match(candidate):
+        logger.warning("PANEL_BASE_PATH không hợp lệ (%r) — dùng gốc domain", raw)
+        return ""
+    return candidate
 
 
 def build_settings(env_file: str | None = None) -> Settings:
@@ -88,6 +120,11 @@ def build_settings(env_file: str | None = None) -> Settings:
         widget_origins=tuple(
             o.strip() for o in _value(env, "HERMES_WIDGET_ORIGINS").split(",") if o.strip()
         ),
+        base_path=normalize_base_path(_value(env, "PANEL_BASE_PATH")),
+        backend=BACKEND_TINO if _value(env, "PANEL_BACKEND") == BACKEND_TINO else BACKEND_LOCAL,
+        mgmt_url=_value(env, "MGMT_URL", "http://127.0.0.1:9997"),
+        mgmt_key_file=Path(_value(env, "MGMT_KEY_FILE", DEFAULT_ENV_FILE)),
+        hermes_root=Path(_value(env, "HERMES_ROOT", str(hermes_home))),
     )
 
 

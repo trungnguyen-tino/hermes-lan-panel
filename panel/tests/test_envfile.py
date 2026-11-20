@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from hermes_panel.envfile import delete_env, mask_value, read_env, set_env
+from hermes_panel.envfile import delete_env, mask_value, read_env, set_env, update_env
 
 
 def test_read_env_ignores_comments_and_blank_lines(tmp_path):
@@ -55,3 +55,19 @@ def test_mask_value_only_masks_secrets():
     assert mask_value("OPENAI_API_KEY", "sk-abcdefgh") == "****efgh"
     assert mask_value("SHORT_TOKEN", "ab") == "****"
     assert mask_value("HERMES_HOME", "/root/.hermes") == "/root/.hermes"
+
+
+def test_update_env_ghi_nhieu_khoa_mot_lan(tmp_path):
+    path = tmp_path / ".env"
+    path.write_text("# ghi chú\nA=1\nB=2\nA=cu\nC=3", encoding="utf-8")
+    update_env(path, {"A": "moi", "B": None, "D": "4", "E": None})
+    assert path.read_text(encoding="utf-8") == "# ghi chú\nA=moi\nC=3\nD=4\n"
+    assert oct(path.stat().st_mode & 0o777) == "0o600"
+
+
+def test_update_env_tu_choi_khoa_sai(tmp_path):
+    path = tmp_path / ".env"
+    path.write_text("A=1\n", encoding="utf-8")
+    with pytest.raises(ValueError):
+        update_env(path, {"A": "2", "sai key": "x"})
+    assert path.read_text(encoding="utf-8") == "A=1\n"

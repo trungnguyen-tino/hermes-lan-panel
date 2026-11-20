@@ -87,6 +87,37 @@ def delete_env(path: Path, key: str) -> bool:
     return found
 
 
+def update_env(path: Path, updates: dict[str, str | None]) -> None:
+    """Đặt/xoá nhiều khoá trong MỘT lần ghi atomic (None = xoá khoá).
+
+    Ghi từng khoá một thì gateway có thể đọc trúng trạng thái nửa chừng, ví dụ
+    đã có token Telegram mới mà danh sách người được nhắn vẫn là cũ.
+    """
+    for key in updates:
+        if not _VALID_KEY_RE.match(key):
+            raise ValueError(f"Invalid env key: {key!r}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    lines = path.read_text(encoding="utf-8").splitlines(keepends=True) if path.exists() else []
+    out: list[str] = []
+    seen: set[str] = set()
+    for line in lines:
+        stripped = line.strip()
+        key = stripped.partition("=")[0].strip()
+        if stripped and not stripped.startswith("#") and "=" in stripped and key in updates:
+            # Khoá lặp lại thì chỉ giữ một dòng — dòng sau đè dòng trước khi đọc.
+            if key not in seen and updates[key] is not None:
+                out.append(f"{key}={updates[key]}\n")
+            seen.add(key)
+            continue
+        out.append(line)
+    missing = [k for k, v in updates.items() if k not in seen and v is not None]
+    if missing and out and not out[-1].endswith("\n"):
+        out.append("\n")
+    out.extend(f"{key}={updates[key]}\n" for key in missing)
+    _atomic_write(path, "".join(out))
+
+
 def mask_value(key: str, value: str) -> str:
     """Mask secrets, keeping the last 4 chars for recognisability."""
     if _SENSITIVE_KEY_RE.search(key):
