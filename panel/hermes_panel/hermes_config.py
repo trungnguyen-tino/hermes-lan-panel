@@ -15,7 +15,7 @@ CODEX_ALIASES = ("codex", "openai-codex")
 # Codex with a ChatGPT account only accepts slugs from its own catalog; an empty
 # model.default additionally crashes every cron job ("'model' must be a non-empty
 # string"), so we always pin a known-good default.
-CODEX_DEFAULT_MODEL = "gpt-5.5"
+CODEX_DEFAULT_MODEL = "gpt-5.6-luna"  # gpt-5.5 retired (Tino 11/2026)
 CODEX_SUPPORTED_MODELS = {
     "gpt-5.5", "gpt-5.5-pro", "gpt-5.6-sol", "gpt-5.6-sol-pro", "gpt-5.6-terra",
     "gpt-5.6-terra-pro", "gpt-5.6-luna", "gpt-5.6-luna-pro", "gpt-5.4",
