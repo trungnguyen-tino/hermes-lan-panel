@@ -139,6 +139,50 @@ systemd-cgls /system.slice/hermes-gateway.service   # không được thấy "no
 journalctl -u hermes-gateway | grep "health failed" # có dòng này lúc khởi động = tag sẽ hỏng
 ```
 
+## Chế độ `tino-mgmt`: đứng cạnh bộ quản lý của Tino
+
+Trên máy Tino cài, `hermes-mgmt` (`/opt/hermes-mgmt/hermes_mgmt/`) đã làm phần lớn việc cho profile
+`default` và trang tino.vn gọi nó. Panel **gọi lại nó** thay vì tự ghi `.env`/systemd: hai chủ cùng
+ghi một cấu hình là hai bên hiểu khác nhau. Mã ở `mgmt.py` và `routes/tino_*.py`; chế độ này mount bộ
+router riêng (cùng đường dẫn với bản local) nên giao diện không cần biết đang chạy chế độ nào.
+
+| Điều | Vì sao |
+|---|---|
+| Xác thực: `Authorization: Bearer <HERMES_MGMT_API_KEY>`, khoá nằm trong `/opt/hermes/.env` | Đọc từ `hermes_mgmt/deps.py` + `config.py`. Panel đọc khoá ở server mỗi lần gọi, không bao giờ trả xuống trình duyệt |
+| `/api/info` của panel bỏ `auth_token` và `dashboard_url` | Hai trường đó chứa token cổng của dashboard Hermes (Caddy nhận `?token=`) |
+| Không có nâng cấp / đặt lại / dựng lại | `POST /api/upgrade-mgmt` chạy `git stash` + `pull` trên plugin Zalo → mất bản vá local |
+| Không mount lịch tự động, lệnh Hermes, Zalo nâng cao, API chat | Bản local của chúng ghi thẳng `.env`/gọi CLI trên máy, đụng phần `hermes-mgmt` đang giữ |
+| Danh mục provider lấy từ `/api/providers` của Tino (`/etc/hermes/config/*.json`) | Bản Hermes Tino cài không có venv `python` cạnh lệnh `hermes`, nên `hermes_catalog` không chạy được |
+
+Bẫy trong `hermes-mgmt` mà panel phải né:
+
+- `PUT /api/channels/telegram` **xoá** `TELEGRAM_ALLOWED_USERS` khi không gửi `allowed_users` → panel
+  luôn gửi (giá trị mới, hoặc giá trị đang có).
+- `PUT /api/config/api-key` tự đặt tên biến `<PROVIDER>_API_KEY` (google → `GOOGLE_API_KEY`) trong khi
+  file mẫu ghi `GEMINI_API_KEY` → panel ghi qua `PUT /api/env/<env_var của file mẫu>`.
+- `GET /api/codex/auth/status` có thể tự ghim model + khởi động lại gateway khi `config.yaml` chưa có
+  provider (giống khi trang tino.vn hỏi). Thường không xảy ra vì máy đã có provider.
+- `GET /api/zalo/status` chỉ hỏi `/health`, không tự bật lại sidecar → xem trạng thái bot 1 không làm
+  thay đổi gì (khác bản local của panel).
+
+**Tiền tố `/panel`.** Caddy `handle_path /panel/*` cắt tiền tố trước khi chuyển vào; mở thẳng cổng thì
+còn nguyên — `BasePathMiddleware` cắt giúp để cả hai cùng chạy. Giao diện chỉ dùng đường dẫn tương đối
+(`api/…`, `static/…`), server chèn `<base href>` theo `PANEL_BASE_PATH`. Một `"/api/…"` tuyệt đối sẽ
+gọi nhầm API của dashboard Hermes cùng domain — có test chặn. Cookie phiên gắn `Path=/panel/` để không
+lọt sang dashboard hay `/crm/`.
+
+**Profile phụ.** `profiles/<tên>/.env` là **bản sao đầy đủ** của `.env` gốc (cả khoá provider), nên
+panel chỉ ghi các khoá trong `profiles.OWNED_KEYS`, kiểm hết rồi mới ghi một lần (atomic, `chmod 600`),
+sao lưu `.env.bak-panel-<thời điểm>` trước. Ghi xong nhờ `hermes-mgmt` khởi động lại gateway.
+
+Zalo của profile phụ đi thẳng tới sidecar ở cổng `ZALO_PERSONAL_SIDECAR_PORT` của profile đó. Cổng
+**phải** được đặt và khác cổng của default: bản sao `.env` có thể mang theo `3838`, và khi đó "Ngắt kết
+nối" của profile phụ sẽ đăng xuất nhầm bot 1 — panel từ chối (409) thay vì đoán. Bước QR gặp đúng vòng
+gà-trứng của bot 1 (plugin chỉ chạy sidecar khi đã có chủ bot), nên panel tự bật sidecar trong scope
+systemd `hermes-zalo-sidecar-<tên>` bằng mã sidecar của plugin gốc, với cổng + thư mục phiên của
+profile. Đặt chủ bot cho profile phụ chỉ ghi `ZALO_PERSONAL_OWNER_UID` — bật nền tảng Zalo cho profile
+đó là việc của bước sau, khi bản vá plugin đa profile đã lên máy.
+
 ## Ubuntu 26.04
 
 NodeSource chưa có bản cho codename `resolute` (404), nhưng repo gốc Ubuntu 26.04 đã có sẵn nodejs 22 —

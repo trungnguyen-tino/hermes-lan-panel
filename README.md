@@ -7,6 +7,9 @@ Cài **Hermes Agent** + **GUI quản lý** bằng một lệnh, cho hai kiểu t
 | `--mode lan` (mặc định) | VPS/VM trong mạng nội bộ, đã có Nginx Proxy Manager | NPM trỏ vào cổng panel |
 | `--mode vps` | VPS riêng có domain công khai | Tự cài Caddy + Let's Encrypt |
 
+Máy do Tino cài sẵn (có `hermes-mgmt`) dùng chế độ thứ ba, cài tay: xem
+[Chế độ `tino-mgmt`](#chế-độ-tino-mgmt--máy-tino-cài-sẵn).
+
 Hai chế độ dùng chung toàn bộ panel; khác nhau ở lớp mạng và TLS. Lý do tách như vậy — và vì sao
 panel với chat UI không ngồi chung một cổng — xem [docs/architecture.md](docs/architecture.md).
 
@@ -92,6 +95,45 @@ Installer tự cài Caddy, xin Let's Encrypt và sinh `/etc/caddy/Caddyfile`. Pa
 Chat UI **chỉ được publish khi nó thực sự có mật khẩu riêng** — Caddy không gác gì cho nó. Chưa đặt
 được mật khẩu thì installer bỏ luôn cổng đó và in hướng dẫn SSH tunnel.
 
+## Chế độ `tino-mgmt` — máy Tino cài sẵn
+
+Dùng cho VPS do Tino cài, đã có bộ quản lý `hermes-mgmt` (`127.0.0.1:9997`, khoá bearer). Panel
+**gọi** `hermes-mgmt` cho profile `default` thay vì tự làm lại, và tự quản lý các profile phụ trong
+`/root/.hermes/profiles/` (bộ của Tino chỉ biết một profile). Installer chưa có cờ cho chế độ này —
+cài tay: venv + systemd `hermes-panel` nghe `127.0.0.1:8088`, file cấu hình riêng của panel:
+
+```bash
+# /opt/hermes-panel/panel.env  (systemd: Environment=HERMES_PANEL_ENV_FILE=/opt/hermes-panel/panel.env)
+PANEL_BACKEND=tino-mgmt
+PANEL_BASE_PATH=/panel
+MGMT_URL=http://127.0.0.1:9997
+MGMT_KEY_FILE=/opt/hermes/.env        # panel đọc biến HERMES_MGMT_API_KEY trong file này
+HERMES_ROOT=/root/.hermes
+HERMES_PANEL_PASSWORD_HASH=...        # bcrypt, như các chế độ khác
+HERMES_PANEL_SESSION_SECRET=...
+```
+
+Không trỏ `HERMES_PANEL_ENV_FILE` vào `/opt/hermes/.env` của Tino: đó là file của `hermes-mgmt`.
+Caddy — thêm vào site block có sẵn, **trước** các handler kiểm token của dashboard Hermes:
+
+```caddy
+redir /panel /panel/ 308
+handle_path /panel/* {
+    reverse_proxy 127.0.0.1:8088
+}
+```
+
+| Hồ sơ | Ai làm | Ghi chú |
+|---|---|---|
+| `default` | `hermes-mgmt` | trạng thái, khởi động lại, nhật ký, ChatGPT, Zalo, kênh chat, model, API key |
+| profile phụ (vd `khach2`) | panel | chỉ ghi các khoá panel quản lý trong `profiles/<tên>/.env` (Telegram, chủ bot/cổng/thư mục phiên/allowlist Zalo), sao lưu `.env.bak-panel-<thời điểm>` trước mỗi lần ghi; model ghi vào `profiles/<tên>/config.yaml` |
+
+- Zalo của profile phụ cần `ZALO_PERSONAL_SIDECAR_PORT` và `ZALO_PERSONAL_SESSION_DIR` riêng
+  (khác `3838` và `/opt/data/zalo` của bot 1) — đặt ở thẻ *Cấu hình bot Zalo* của trang Zalo.
+- Ở chế độ này không có trang Lịch tự động, Lệnh Hermes, Zalo nâng cao, API chat, và **không có nút
+  nâng cấp**. Đừng bấm *Nâng cấp* trên tino.vn: nó `git stash` plugin Zalo, mất các bản vá local.
+- `PANEL_BASE_PATH` dùng được ở mọi chế độ; bỏ trống thì panel ở gốc domain như trước.
+
 ## Dùng hằng ngày
 
 1. Mở panel → đăng nhập.
@@ -162,7 +204,8 @@ VIRTUAL_ENV=.venv uv pip install --python .venv/bin/python -e '.[dev]'
 .venv/bin/python -m pytest -q
 ```
 
-Chạy thử panel không cần VPS:
+Chạy thử panel không cần VPS (thêm `PANEL_BASE_PATH=/panel` vào `panel.env` thì mở
+`http://127.0.0.1:8099/panel/`):
 
 ```bash
 HERMES_PANEL_ENV_FILE=/đường/dẫn/panel.env .venv/bin/uvicorn hermes_panel.main:app --port 8099
